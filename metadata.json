@@ -1,0 +1,6 @@
+{
+  "name": "EDUVERSE AI – Thế Giới Học Tập Thông Minh",
+  "description": "Học vui mỗi ngày – Giỏi hơn mỗi ngày. Siêu ứng dụng giáo dục thông minh kết hợp bài học tương tác, trò chơi tri thức, AI Gia sư và quản trị trường học.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
