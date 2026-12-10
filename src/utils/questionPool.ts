@@ -1,4 +1,4 @@
-import type { EducationLevel, GradeChoice, Question } from '../types.ts';
+import type { EducationLevel, GradeChoice, Lesson, Question } from '../types.ts';
 
 const RECENT_Q_STORAGE_KEY = 'eduverse_recent_played_qids_v1';
 const MAX_RECENT_HISTORY = 48;
@@ -901,7 +901,8 @@ export function buildFillBlankRounds(
   grade: GradeChoice,
   subjectFilter: string,
   difficulty: 'easy' | 'medium' | 'hard',
-  count?: number
+  count?: number,
+  activeLesson?: Lesson | null
 ): FillBlankItem[] {
   const targetCount = count ?? (difficulty === 'easy' ? 5 : difficulty === 'medium' ? 6 : 7);
   const gNum = gradeToNumeric(grade);
@@ -918,6 +919,39 @@ export function buildFillBlankRounds(
   const recentSet = new Set(recentIds);
 
   const items: FillBlankItem[] = [];
+
+  // 0. If a specific SGK lesson is locked in scope, prioritize converting its questions FIRST
+  if (activeLesson) {
+    const lessonPool = questions.filter((q) => {
+      const ans = (q.options[q.correctIndex] || '').trim();
+      return (q.lessonId === activeLesson.id || questions.length <= 16) && ans.length >= 1 && ans.length <= 85;
+    });
+
+    const pickedLessonQs = selectDiverseQuestions(lessonPool, targetCount + 2, {
+      preferredDifficulty: difficulty,
+      recordHistory: false,
+    });
+
+    for (const q of pickedLessonQs) {
+      const ans = (q.options[q.correctIndex] || '').trim();
+      const otherOpts = q.options.filter((_, idx) => idx !== q.correctIndex && _.trim().length > 0);
+      const bank = shuffleArray([ans, ...otherOpts]).slice(0, Math.min(wordBankSize, q.options.length));
+      if (!bank.includes(ans)) bank[0] = ans;
+
+      const cleanPrompt = q.prompt.replace(/\s*\?$/, '');
+      items.push({
+        id: `fb_lesson_${q.id}`,
+        subjectId: q.subjectId,
+        sentenceBefore: `${cleanPrompt} — Đáp án đúng theo ${activeLesson.title} là`,
+        sentenceAfter: '.',
+        answer: ans,
+        wordBank: shuffleArray(bank),
+        hint: q.hint,
+        explanation: q.explanation,
+        difficulty: q.difficulty,
+      });
+    }
+  }
 
   // 1. Curated templates filtered by grade and subject
   const matchingTemplates = CURATED_FILL_TEMPLATES.filter((t) => {
@@ -936,19 +970,22 @@ export function buildFillBlankRounds(
     return aPref - bPref;
   });
 
-  for (const t of sortedTemplates) {
-    const distractors = shuffleArray(t.distractors).slice(0, wordBankSize - 1);
-    items.push({
-      id: t.id,
-      subjectId: t.subjectId,
-      sentenceBefore: t.before,
-      sentenceAfter: t.after,
-      answer: t.answer,
-      wordBank: shuffleArray([t.answer, ...distractors]),
-      hint: t.hint,
-      explanation: t.explanation,
-      difficulty: t.difficulty,
-    });
+  if (!activeLesson || items.length < targetCount) {
+    for (const t of sortedTemplates) {
+      if (items.some((x) => x.id === t.id)) continue;
+      const distractors = shuffleArray(t.distractors).slice(0, wordBankSize - 1);
+      items.push({
+        id: t.id,
+        subjectId: t.subjectId,
+        sentenceBefore: t.before,
+        sentenceAfter: t.after,
+        answer: t.answer,
+        wordBank: shuffleArray([t.answer, ...distractors]),
+        hint: t.hint,
+        explanation: t.explanation,
+        difficulty: t.difficulty,
+      });
+    }
   }
 
   // 2. Convert suitable multiple-choice syllabus questions into fill-in-the-blank items!
@@ -956,13 +993,14 @@ export function buildFillBlankRounds(
     questions.filter((q) => {
       const ans = (q.options[q.correctIndex] || '').trim();
       const sOk = subjectFilter === 'all' || q.subjectId === subjectFilter;
-      return sOk && ans.length >= 1 && ans.length <= 28;
+      return sOk && ans.length >= 1 && ans.length <= 36;
     }),
     12,
     { preferredDifficulty: difficulty, recordHistory: false }
   );
 
   for (const q of qCandidates) {
+    if (items.some((x) => x.id === `fb_lesson_${q.id}` || x.id === `fb_q_${q.id}`)) continue;
     const ans = (q.options[q.correctIndex] || '').trim();
     const otherOpts = q.options.filter((_, idx) => idx !== q.correctIndex && _.trim().length > 0);
     const bank = shuffleArray([ans, ...otherOpts]).slice(0, Math.min(wordBankSize, q.options.length));
@@ -1240,7 +1278,8 @@ export function buildSequenceOrderRounds(
   grade: GradeChoice,
   subjectFilter: string,
   difficulty: 'easy' | 'medium' | 'hard',
-  count?: number
+  count?: number,
+  activeLesson?: Lesson | null
 ): SequenceOrderItem[] {
   const targetCount = count ?? (difficulty === 'easy' ? 4 : difficulty === 'medium' ? 5 : 6);
   const gNum = gradeToNumeric(grade);
@@ -1270,6 +1309,28 @@ export function buildSequenceOrderRounds(
 
   const result: SequenceOrderItem[] = [];
 
+  // 0. If a specific SGK lesson is selected, build lesson-grounded ordering tasks first
+  if (activeLesson) {
+    const stepOrder = [
+      `1. Khởi động: ${activeLesson.title.replace(/^Bài\s+\d+:\s*/i, '')}`,
+      `2. Trọng tâm 1: ${activeLesson.keyConcepts[0] || activeLesson.summary}`,
+      `3. Trọng tâm 2: ${activeLesson.keyConcepts[1] || 'Phân tích quy tắc SGK'}`,
+      `4. Vận dụng: ${activeLesson.realWorldExample}`,
+    ].map((s) => (s.length > 68 ? `${s.slice(0, 65)}...` : s));
+
+    result.push({
+      id: `seq_lesson_flow_${activeLesson.id}`,
+      subjectId: activeLesson.subjectId,
+      title: `Tiến trình bài học SGK: ${activeLesson.title}`,
+      instruction: 'Sắp xếp 4 chặng tiếp thu kiến thức đúng theo cấu trúc bài học SGK:',
+      correctOrder: stepOrder,
+      scrambledOrder: scrambleDistinct(stepOrder),
+      hint: 'Bắt đầu từ Khởi động → Trọng tâm 1 → Trọng tâm 2 → Vận dụng thực tế.',
+      explanation: `Trình tự học chuẩn của ${activeLesson.title} đi từ giới thiệu, nắm trọng tâm tới vận dụng thực tế.`,
+      difficulty,
+    });
+  }
+
   // Always inject 1-2 freshly generated grade-specific numeric sorting challenges when subject is 'all' or 'toan'
   if (subjectFilter === 'all' || subjectFilter === 'toan') {
     const set = new Set<number>();
@@ -1283,7 +1344,9 @@ export function buildSequenceOrderRounds(
     result.push({
       id: `seq_dyn_num_${grade}_${Date.now()}`,
       subjectId: 'toan',
-      title: `Sắp xếp dãy số ${grade === 'mam_non' ? 'Mầm non' : grade === 'gdtx' ? 'GDTX' : `Lớp ${grade}`}`,
+      title: activeLesson
+        ? `Rèn thứ tự số · ${activeLesson.title}`
+        : `Sắp xếp dãy số ${grade === 'mam_non' ? 'Mầm non' : grade === 'gdtx' ? 'GDTX' : `Lớp ${grade}`}`,
       instruction: 'Sắp xếp các số sau theo thứ tự tăng dần từ bé đến lớn:',
       correctOrder: sortedNums,
       scrambledOrder: scrambleDistinct(sortedNums),

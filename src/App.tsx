@@ -30,6 +30,7 @@ export default function App() {
   const [initialLessonId, setInitialLessonId] = useState<string | null>(null);
   const [selectedGradeFilter, setSelectedGradeFilter] = useState<GradeChoice>(6);
   const [selectedSubjectFilter, setSelectedSubjectFilter] = useState<string>('all');
+  const [selectedLessonFilter, setSelectedLessonFilter] = useState<string>('all');
   const [lessons, setLessons] = useState<Lesson[]>([]);
   const [questions, setQuestions] = useState<Question[]>([]);
   const [assignments, setAssignments] = useState<Assignment[]>([]);
@@ -39,12 +40,20 @@ export default function App() {
   const [authModalTab, setAuthModalTab] = useState<'login' | 'register'>('login');
 
   const loadData = useCallback(async () => {
+    async function safeGet<T>(url: string): Promise<T> {
+      try {
+        return await apiFetch<T>(url);
+      } catch {
+        return handleLocalApiRequest<T>(url);
+      }
+    }
+
     try {
       const [profileRes, curriculumRes, recentRes, assignRes] = await Promise.all([
-        apiFetch<{ user: UserProfile; authenticated?: boolean }>('/api/profile'),
-        apiFetch<{ lessons: Lesson[]; questions: Question[] }>('/api/curriculum'),
-        apiFetch<{ recentGames: GameRecord[] }>('/api/games/recent'),
-        apiFetch<{ assignments: Assignment[] }>('/api/student/assignments'),
+        safeGet<{ user: UserProfile; authenticated?: boolean }>('/api/profile'),
+        safeGet<{ lessons: Lesson[]; questions: Question[] }>('/api/curriculum'),
+        safeGet<{ recentGames: GameRecord[] }>('/api/games/recent'),
+        safeGet<{ assignments: Assignment[] }>('/api/student/assignments'),
       ]);
       if (profileRes?.user) {
         setUser(profileRes.user);
@@ -55,22 +64,6 @@ export default function App() {
       setQuestions(Array.isArray(curriculumRes?.questions) ? curriculumRes.questions : []);
       setRecentGames(Array.isArray(recentRes?.recentGames) ? recentRes.recentGames : []);
       setAssignments(Array.isArray(assignRes?.assignments) ? assignRes.assignments : []);
-    } catch {
-      try {
-        const profileRes = handleLocalApiRequest<{ user: UserProfile; authenticated?: boolean }>('/api/profile');
-        const curriculumRes = handleLocalApiRequest<{ lessons: Lesson[]; questions: Question[] }>('/api/curriculum');
-        const recentRes = handleLocalApiRequest<{ recentGames: GameRecord[] }>('/api/games/recent');
-        const assignRes = handleLocalApiRequest<{ assignments: Assignment[] }>('/api/student/assignments');
-        setUser(profileRes.user);
-        setAuthenticated(Boolean(profileRes.authenticated));
-        setSelectedGradeFilter(getUserGradeChoice(profileRes.user));
-        setLessons(curriculumRes.lessons);
-        setQuestions(curriculumRes.questions);
-        setRecentGames(recentRes.recentGames);
-        setAssignments(assignRes.assignments);
-      } catch {
-        // handled by loading state
-      }
     } finally {
       setLoading(false);
     }
@@ -105,9 +98,10 @@ export default function App() {
     setActiveSection('lessons');
   }
 
-  function handleStartPlay(grade: GradeChoice, subject: string) {
+  function handleStartPlay(grade: GradeChoice, subject: string, lessonId = 'all') {
     setSelectedGradeFilter(grade);
     setSelectedSubjectFilter(subject);
+    setSelectedLessonFilter(lessonId);
     setActiveSection('games');
   }
 
@@ -126,6 +120,7 @@ export default function App() {
     setAuthenticated(true);
     setSelectedGradeFilter(getUserGradeChoice(nextUser));
     setSelectedSubjectFilter(nextUser.preferredSubjectId || 'all');
+    setSelectedLessonFilter('all');
     setInitialLessonId(null);
     refreshRecentGames();
   }
@@ -140,6 +135,7 @@ export default function App() {
         setSelectedGradeFilter(getUserGradeChoice(res.user));
       }
       setSelectedSubjectFilter('all');
+      setSelectedLessonFilter('all');
       setInitialLessonId(null);
       refreshRecentGames();
     } catch {
@@ -182,6 +178,9 @@ export default function App() {
         authenticated={authenticated}
         onNavigate={(section) => {
           setInitialLessonId(null);
+          if (section === 'games') {
+            setSelectedLessonFilter('all');
+          }
           setActiveSection(section);
         }}
         onOpenAuth={handleOpenAuth}
@@ -222,7 +221,9 @@ export default function App() {
                 initialSubjectFilter={selectedSubjectFilter}
                 onUserUpdated={handleUserUpdated}
                 onCurriculumUpdated={handleCurriculumUpdated}
-                onLaunchGameFromLesson={(grade, subject) => handleStartPlay(grade, subject)}
+                onLaunchGameFromLesson={(grade, subject, lessonId) =>
+                  handleStartPlay(grade, subject, lessonId || 'all')
+                }
               />
             )}
 
@@ -249,6 +250,7 @@ export default function App() {
                 recentGames={recentGames}
                 initialGradeFilter={selectedGradeFilter}
                 initialSubjectFilter={selectedSubjectFilter}
+                initialLessonFilter={selectedLessonFilter}
                 onUserUpdated={handleUserUpdated}
                 onCurriculumUpdated={handleCurriculumUpdated}
                 onRefreshRecentGames={refreshRecentGames}

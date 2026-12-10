@@ -16,7 +16,7 @@ interface HomeDashboardProps {
   onCurriculumUpdated: (lessons: Lesson[], questions: Question[]) => void;
   onOpenLesson: (lessonId: string, grade: GradeChoice, subject: string) => void;
   onStartStudy: (grade: GradeChoice, subject: string) => void;
-  onStartPlay: (grade: GradeChoice, subject: string) => void;
+  onStartPlay: (grade: GradeChoice, subject: string, lessonId?: string) => void;
 }
 
 export function HomeDashboard({

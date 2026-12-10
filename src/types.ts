@@ -22,6 +22,8 @@ export interface Question {
   subjectId: SubjectId;
   level: EducationLevel;
   gradeNumber?: number;
+  lessonId?: string;
+  lessonTitle?: string;
   difficulty: 'easy' | 'medium' | 'hard';
   prompt: string;
   options: string[];
@@ -39,6 +41,8 @@ export interface VideoScene {
 export interface Lesson {
   id: string;
   title: string;
+  lessonNumber?: number;
+  textbookRef?: string;
   subjectId: SubjectId;
   level: EducationLevel;
   gradeNumber?: number;

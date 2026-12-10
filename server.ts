@@ -504,6 +504,56 @@ async function startServer() {
     res.json({ user, xpEarned, bricksEarned, game: record });
   });
 
+  // Multi-question SGK exam completion
+  app.post("/api/tests/complete", (req, res) => {
+    const user = getRequestUser(req);
+    const {
+      subjectId = "toan",
+      testTitle = "Đề kiểm tra tổng hợp SGK",
+      correctCount = 0,
+      totalCount = 10,
+    } = req.body as {
+      subjectId?: string;
+      testTitle?: string;
+      correctCount?: number;
+      totalCount?: number;
+    };
+
+    const safeTotal = Math.max(1, Number(totalCount));
+    const safeCorrect = Math.max(0, Math.min(safeTotal, Number(correctCount)));
+    const ratio = safeCorrect / safeTotal;
+    const xpEarned = safeCorrect * 15 + (ratio >= 0.8 ? 80 : ratio >= 0.5 ? 40 : 15);
+    const bricksEarned = safeTotal >= 20 && ratio >= 0.7 ? 4 : ratio >= 0.5 ? 2 : 1;
+
+    const record: GameRecord = {
+      id: `test_${Date.now()}`,
+      userId: user.id,
+      displayName: user.displayName,
+      gameId: "sgk-exam",
+      gameTitle: testTitle,
+      difficulty: safeTotal >= 20 ? "hard" : "medium",
+      score: Math.round(ratio * 100),
+      correctCount: safeCorrect,
+      totalCount: safeTotal,
+      xpEarned,
+      playedAt: new Date().toISOString(),
+    };
+
+    recentGames = [record, ...recentGames].slice(0, 25);
+    user.xp += xpEarned;
+    user.bricks += bricksEarned;
+    user.studyLevel = recalculateLevel(user.xp);
+    user.studyMinutesToday += Math.max(5, Math.round(safeTotal * 0.8));
+    if (user.weeklyMinutes.length > 0) {
+      user.weeklyMinutes[user.weeklyMinutes.length - 1] += Math.max(5, Math.round(safeTotal * 0.8));
+    }
+    if (subjectId && subjectId !== "all") {
+      updateSubjectStat(user, subjectId, safeCorrect, safeTotal, xpEarned);
+    }
+
+    res.json({ user, xpEarned, bricksEarned, record });
+  });
+
   // Knowledge city unlock
   app.post("/api/city/unlock", (req, res) => {
     const user = getRequestUser(req);

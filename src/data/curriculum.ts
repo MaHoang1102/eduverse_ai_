@@ -8,11 +8,18 @@ export const QUESTIONS: Question[] = SYLLABUS_QUESTIONS;
 export const INITIAL_ASSIGNMENTS: Assignment[] = [
   {
     id: 'assign_1',
-    title: 'Phiếu ôn tập Tập hợp & Số nguyên tố (Lớp 6)',
+    title: 'Đề kiểm tra SGK Toán 6: Tập hợp, Chia hết & Phân số (6 câu)',
     classId: 'class_6a',
     subjectId: 'toan',
     dueDate: '2026-12-12',
-    questionIds: ['q_g6_toan_b1_1', 'q_g6_toan_b2_1'],
+    questionIds: [
+      'q_g6_toan_b1_1',
+      'q_g6_toan_b1_2',
+      'q_g6_toan_b1_3',
+      'q_g6_toan_b2_1',
+      'q_g6_toan_b2_2',
+      'q_g6_toan_b3_1',
+    ],
     createdBy: 'teacher_lan_huong',
     type: 'homework',
     completedBy: [
@@ -26,11 +33,18 @@ export const INITIAL_ASSIGNMENTS: Assignment[] = [
   },
   {
     id: 'assign_2',
-    title: 'Đề kiểm tra 15 phút: Đo lường & Các thể của chất (Lớp 6)',
+    title: 'Đề kiểm tra 15 phút SGK KHTN 6: Đo lường, Chất & Tế bào (6 câu)',
     classId: 'class_6a',
     subjectId: 'khtn',
     dueDate: '2026-12-14',
-    questionIds: ['q_g6_khtn_b1_1', 'q_g6_khtn_b2_1'],
+    questionIds: [
+      'q_g6_khtn_b1_1',
+      'q_g6_khtn_b1_2',
+      'q_g6_khtn_b2_1',
+      'q_g6_khtn_b2_2',
+      'q_g6_khtn_b3_1',
+      'q_g6_khtn_b4_1',
+    ],
     createdBy: 'teacher_lan_huong',
     type: 'exam',
     completedBy: [],

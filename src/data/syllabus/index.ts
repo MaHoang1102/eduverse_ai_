@@ -37,7 +37,13 @@ for (const gradeKey of ALL_GRADE_KEYS) {
   for (const subjectId of Object.keys(SUBJECT_BOOKS) as SubjectId[]) {
     const gradeTopics = SUBJECT_BOOKS[subjectId][gradeKey];
     gradeTopics.forEach((seed, slotIndex) => {
-      const { lesson, gameQuestions } = buildLessonFromSeed(subjectId, gradeKey, slotIndex, seed);
+      const { lesson, gameQuestions } = buildLessonFromSeed(
+        subjectId,
+        gradeKey,
+        slotIndex,
+        seed,
+        gradeTopics
+      );
       SYLLABUS_LESSONS.push(lesson);
       SYLLABUS_QUESTIONS.push(...gameQuestions);
     });

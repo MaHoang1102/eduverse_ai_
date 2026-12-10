@@ -13,7 +13,7 @@ import {
   Zap,
 } from 'lucide-react';
 import { SCENE_IMAGES, getSubjectLabel } from '../../constants/catalog.ts';
-import type { GradeChoice, Question } from '../../types.ts';
+import type { GradeChoice, Lesson, Question } from '../../types.ts';
 import {
   buildFillBlankRounds,
   buildSequenceOrderRounds,
@@ -25,6 +25,7 @@ interface PuzzleWordOrderGamesProps {
   gameId: string;
   grade: GradeChoice;
   subjectFilter: string;
+  activeLesson?: Lesson | null;
   difficulty: 'easy' | 'medium' | 'hard';
   questions: Question[];
   onFinish: (payload: GameFinishPayload) => void;
@@ -41,14 +42,15 @@ export function PuzzleWordOrderGames({
   gameId,
   grade,
   subjectFilter,
+  activeLesson = null,
   difficulty,
   questions,
   onFinish,
 }: PuzzleWordOrderGamesProps) {
   // ---------------- 1. FILL IN THE BLANKS ----------------
   const fillRounds = useMemo(
-    () => buildFillBlankRounds(questions, grade, subjectFilter, difficulty),
-    [questions, grade, subjectFilter, difficulty]
+    () => buildFillBlankRounds(questions, grade, subjectFilter, difficulty, undefined, activeLesson),
+    [questions, grade, subjectFilter, difficulty, activeLesson]
   );
 
   const [fbIdx, setFbIdx] = useState(0);
@@ -65,8 +67,8 @@ export function PuzzleWordOrderGames({
 
   // ---------------- 2. SEQUENCE ORDER ----------------
   const seqRounds = useMemo(
-    () => buildSequenceOrderRounds(grade, subjectFilter, difficulty),
-    [grade, subjectFilter, difficulty]
+    () => buildSequenceOrderRounds(grade, subjectFilter, difficulty, undefined, activeLesson),
+    [grade, subjectFilter, difficulty, activeLesson]
   );
 
   const [seqIdx, setSeqIdx] = useState(0);

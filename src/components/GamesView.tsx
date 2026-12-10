@@ -39,6 +39,7 @@ interface GamesViewProps {
   recentGames: GameRecord[];
   initialGradeFilter?: GradeChoice;
   initialSubjectFilter?: string;
+  initialLessonFilter?: string;
   onUserUpdated: (user: UserProfile) => void;
   onCurriculumUpdated: (lessons: Lesson[], questions: Question[]) => void;
   onRefreshRecentGames: () => void;
@@ -82,6 +83,7 @@ export function GamesView({
   lessons,
   questions,
   initialSubjectFilter = 'all',
+  initialLessonFilter = 'all',
   onUserUpdated,
   onCurriculumUpdated,
   onRefreshRecentGames,
@@ -93,6 +95,7 @@ export function GamesView({
   const [gameState, setGameState] = useState<'MENU' | 'PLAYING' | 'RESULT'>('MENU');
   const [difficulty, setDifficulty] = useState<'easy' | 'medium' | 'hard'>('medium');
   const [subjectFilter, setSubjectFilter] = useState<string>(initialSubjectFilter);
+  const [lessonFilter, setLessonFilter] = useState<string>(initialLessonFilter);
   const [formatFilter, setFormatFilter] = useState<string>('all');
   const [showBankPanel, setShowBankPanel] = useState<boolean>(false);
   const [bankPreviewSubject, setBankPreviewSubject] = useState<string>(
@@ -114,11 +117,42 @@ export function GamesView({
     }
   }, [initialSubjectFilter]);
 
+  useEffect(() => {
+    setLessonFilter(initialLessonFilter);
+  }, [initialLessonFilter]);
+
+  const gradeLessons = useMemo(() => {
+    return lessons.filter((l) => matchesGradeChoice(l, activeGrade));
+  }, [lessons, activeGrade]);
+
+  const availableLessonsForSubject = useMemo(() => {
+    if (subjectFilter === 'all') return gradeLessons;
+    return gradeLessons.filter((l) => l.subjectId === subjectFilter);
+  }, [gradeLessons, subjectFilter]);
+
+  const activeLessonObj = useMemo(() => {
+    if (lessonFilter === 'all') return null;
+    return gradeLessons.find((l) => l.id === lessonFilter) || null;
+  }, [gradeLessons, lessonFilter]);
+
   const gradePool = useMemo(() => {
     return questions.filter((q) => matchesGradeChoice(q, activeGrade));
   }, [questions, activeGrade]);
 
   const { exactMatches, prioritizedQuestions } = useMemo(() => {
+    if (activeLessonObj) {
+      const byLessonId = gradePool.filter((q) => q.lessonId === activeLessonObj.id);
+      const fromLessonEmbedded = [...activeLessonObj.practiceQuestions, ...activeLessonObj.finalQuiz];
+      const mergedMap = new Map<string, Question>();
+      for (const q of [...byLessonId, ...fromLessonEmbedded]) {
+        mergedMap.set(q.id, q);
+      }
+      const lessonQuestions = Array.from(mergedMap.values());
+      if (lessonQuestions.length > 0) {
+        return { exactMatches: lessonQuestions, prioritizedQuestions: lessonQuestions };
+      }
+    }
+
     const matchesSubject = (q: Question) => subjectFilter === 'all' || q.subjectId === subjectFilter;
     const exact = gradePool.filter(matchesSubject);
     const bonusGenerated = generateGradeBonusQuestions(activeGrade, subjectFilter, runSeed);
@@ -133,7 +167,7 @@ export function GamesView({
       exactMatches: combinedExact,
       prioritizedQuestions: [...combinedExact, ...otherSubjectsSameGrade],
     };
-  }, [gradePool, activeGrade, subjectFilter, runSeed]);
+  }, [gradePool, activeGrade, subjectFilter, activeLessonObj, runSeed]);
 
   // Subject-specific Question Bank summary
   const subjectBankStats = useMemo(() => {
@@ -153,13 +187,26 @@ export function GamesView({
     subjectBankStats.find((s) => s.id === bankPreviewSubject) || subjectBankStats[0];
 
   const exactMatchCount = exactMatches.length;
-  const matchingLessonsCount = useMemo(() => {
-    return lessons.filter((l) => {
-      const gOk = matchesGradeChoice(l, activeGrade);
-      const sOk = subjectFilter === 'all' || l.subjectId === subjectFilter;
-      return gOk && sOk;
-    }).length;
-  }, [lessons, activeGrade, subjectFilter]);
+  const matchingLessonsCount = availableLessonsForSubject.length;
+
+  function handleSubjectChange(nextSubject: string) {
+    soundFx.click();
+    setSubjectFilter(nextSubject);
+    if (nextSubject !== 'all' && activeLessonObj && activeLessonObj.subjectId !== nextSubject) {
+      setLessonFilter('all');
+    }
+  }
+
+  function handleLessonChange(nextLessonId: string) {
+    soundFx.click();
+    setLessonFilter(nextLessonId);
+    if (nextLessonId !== 'all') {
+      const found = gradeLessons.find((l) => l.id === nextLessonId);
+      if (found && subjectFilter !== found.subjectId) {
+        setSubjectFilter(found.subjectId);
+      }
+    }
+  }
 
   async function generateStudyPackForGames(targetSubject?: string) {
     const subChoice = targetSubject || subjectFilter;
@@ -312,10 +359,13 @@ export function GamesView({
               <div className="space-y-3">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="text-xs text-slate-600 font-mono tabular-nums">
-                    <span className="font-bold text-teal-800">Kiến thức {gradeTitle}</span> ·{' '}
-                    {exactMatchCount} câu đố sẵn sàng (tự xáo trộn không lặp)
+                    <span className="font-bold text-teal-800">
+                      Phạm vi {gradeTitle}
+                      {activeLessonObj ? ` · ${activeLessonObj.title}` : ''}
+                    </span>{' '}
+                    · {exactMatchCount} câu đố sẵn sàng (tự xáo trộn không lặp)
                   </div>
-                  {exactMatchCount < 6 && (
+                  {exactMatchCount < 6 && !activeLessonObj && (
                     <button
                       type="button"
                       disabled={generatingPack}
@@ -328,19 +378,63 @@ export function GamesView({
                   )}
                 </div>
 
-                <select
-                  aria-label="Chọn môn học cho câu đố"
-                  value={subjectFilter}
-                  onChange={(e) => setSubjectFilter(e.target.value)}
-                  className="w-full sm:w-80 min-h-[44px] px-3.5 py-2 rounded-xl border border-slate-300 text-xs sm:text-sm font-medium bg-white"
-                >
-                  <option value="all">Tất cả 13 môn học ({gradeTitle})</option>
-                  {SUBJECTS.map((s) => (
-                    <option key={s.id} value={s.id}>
-                      {s.label}
-                    </option>
-                  ))}
-                </select>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-[11px] font-semibold text-slate-500 mb-1">
+                      Môn học ({gradeTitle})
+                    </label>
+                    <select
+                      aria-label="Chọn môn học cho câu đố"
+                      value={subjectFilter}
+                      onChange={(e) => handleSubjectChange(e.target.value)}
+                      className="w-full min-h-[44px] px-3.5 py-2 rounded-xl border border-slate-300 text-xs sm:text-sm font-medium bg-white"
+                    >
+                      <option value="all">Tất cả 13 môn học ({gradeTitle})</option>
+                      {SUBJECTS.map((s) => (
+                        <option key={s.id} value={s.id}>
+                          {s.label}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <div>
+                    <label className="block text-[11px] font-semibold text-slate-500 mb-1">
+                      Phạm vi bài học SGK
+                    </label>
+                    <select
+                      aria-label="Chọn phạm vi bài học SGK cho trò chơi"
+                      value={lessonFilter}
+                      onChange={(e) => handleLessonChange(e.target.value)}
+                      className="w-full min-h-[44px] px-3.5 py-2 rounded-xl border border-slate-300 text-xs sm:text-sm font-medium bg-white"
+                    >
+                      <option value="all">
+                        {subjectFilter === 'all'
+                          ? `Tất cả bài học SGK (${gradeTitle})`
+                          : `Tất cả bài học môn ${getSubjectLabel(subjectFilter)} (${availableLessonsForSubject.length} bài)`}
+                      </option>
+                      {subjectFilter === 'all'
+                        ? SUBJECTS.map((sub) => {
+                            const subLessons = gradeLessons.filter((l) => l.subjectId === sub.id);
+                            if (subLessons.length === 0) return null;
+                            return (
+                              <optgroup key={sub.id} label={sub.label}>
+                                {subLessons.map((l) => (
+                                  <option key={l.id} value={l.id}>
+                                    {l.title}
+                                  </option>
+                                ))}
+                              </optgroup>
+                            );
+                          })
+                        : availableLessonsForSubject.map((l) => (
+                            <option key={l.id} value={l.id}>
+                              {l.title}
+                            </option>
+                          ))}
+                    </select>
+                  </div>
+                </div>
               </div>
 
               <div className="space-y-2">
@@ -422,6 +516,7 @@ export function GamesView({
                 gameId={selectedGame.id}
                 grade={activeGrade}
                 subjectFilter={subjectFilter}
+                activeLesson={activeLessonObj}
                 difficulty={difficulty}
                 questions={prioritizedQuestions}
                 onFinish={handleFinish}
@@ -696,18 +791,15 @@ export function GamesView({
       {/* Filter & Format Selection Bar */}
       <div className="bg-white border border-slate-200 rounded-2xl p-4 sm:p-5 space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="flex flex-wrap items-center gap-3">
+          <div className="flex flex-wrap items-center gap-3 flex-1">
             <span className="text-xs font-bold text-teal-800">
-              Kiến thức: {gradeTitle}
+              Phạm vi chơi ({gradeTitle}):
             </span>
 
             <select
               aria-label="Chọn môn để chơi"
               value={subjectFilter}
-              onChange={(e) => {
-                soundFx.click();
-                setSubjectFilter(e.target.value);
-              }}
+              onChange={(e) => handleSubjectChange(e.target.value)}
               className="min-h-[44px] px-3.5 py-2 rounded-xl border border-slate-300 text-xs sm:text-sm font-semibold bg-slate-50"
             >
               <option value="all">Tất cả 13 môn ({gradeTitle})</option>
@@ -718,7 +810,52 @@ export function GamesView({
               ))}
             </select>
 
-            {exactMatchCount < 6 && (
+            <select
+              aria-label="Chọn phạm vi bài học SGK"
+              value={lessonFilter}
+              onChange={(e) => handleLessonChange(e.target.value)}
+              className="min-h-[44px] max-w-full sm:max-w-xs px-3.5 py-2 rounded-xl border border-slate-300 text-xs sm:text-sm font-semibold bg-slate-50"
+            >
+              <option value="all">
+                {subjectFilter === 'all'
+                  ? `Tất cả bài học SGK (${gradeTitle})`
+                  : `Tất cả ${availableLessonsForSubject.length} bài SGK môn ${getSubjectLabel(subjectFilter)}`}
+              </option>
+              {subjectFilter === 'all'
+                ? SUBJECTS.map((sub) => {
+                    const subLessons = gradeLessons.filter((l) => l.subjectId === sub.id);
+                    if (subLessons.length === 0) return null;
+                    return (
+                      <optgroup key={sub.id} label={sub.label}>
+                        {subLessons.map((l) => (
+                          <option key={l.id} value={l.id}>
+                            {l.title}
+                          </option>
+                        ))}
+                      </optgroup>
+                    );
+                  })
+                : availableLessonsForSubject.map((l) => (
+                    <option key={l.id} value={l.id}>
+                      {l.title}
+                    </option>
+                  ))}
+            </select>
+
+            {lessonFilter !== 'all' && (
+              <button
+                type="button"
+                onClick={() => {
+                  soundFx.click();
+                  setLessonFilter('all');
+                }}
+                className="min-h-[44px] px-3 py-2 rounded-xl border border-slate-200 text-xs font-medium text-slate-600 hover:bg-slate-50"
+              >
+                Mở rộng cả môn
+              </button>
+            )}
+
+            {exactMatchCount < 6 && !activeLessonObj && (
               <button
                 type="button"
                 disabled={generatingPack}
@@ -732,7 +869,8 @@ export function GamesView({
           </div>
 
           <div className="text-xs text-slate-500 font-mono tabular-nums">
-            {exactMatchCount} câu đố {gradeTitle} · {matchingLessonsCount} bài học
+            {activeLessonObj ? `${activeLessonObj.title} · ` : ''}
+            {exactMatchCount} câu đố {gradeTitle} · {matchingLessonsCount} bài học SGK
           </div>
         </div>
 
