@@ -11,6 +11,7 @@ import {
 } from 'lucide-react';
 import { GAME_IMAGES, SCENE_IMAGES } from '../../constants/catalog.ts';
 import type { Question } from '../../types.ts';
+import { selectDiverseQuestions, shuffleArray } from '../../utils/questionPool.ts';
 import { soundFx } from '../../utils/sound.ts';
 import type { GameFinishPayload } from './QuizActionGames.tsx';
 
@@ -69,23 +70,26 @@ const CROSSWORD_SETS = [
   },
 ];
 
-function shuffleArray<T>(items: T[]): T[] {
-  const arr = [...items];
-  for (let i = arr.length - 1; i > 0; i -= 1) {
-    const j = Math.floor(Math.random() * (i + 1));
-    [arr[i], arr[j]] = [arr[j], arr[i]];
-  }
-  return arr;
-}
-
 export function BoardPuzzleGames({ gameId, difficulty, questions, onFinish }: BoardPuzzleGamesProps) {
+  const targetPairs = difficulty === 'easy' ? 4 : difficulty === 'hard' ? 8 : 6;
+  const wheelTotalRounds = difficulty === 'easy' ? 4 : difficulty === 'hard' ? 6 : 5;
+  const initialCwHints = difficulty === 'easy' ? 3 : difficulty === 'hard' ? 1 : 2;
+
   // ---------------- 1. SMART MATCH (Pair Link + Memory Flip Mode) ----------------
   const matchPairs = useMemo(() => {
+    const candidates = selectDiverseQuestions(
+      questions.filter((q) => {
+        const ans = q.options[q.correctIndex] || '';
+        return ans.length > 0 && ans.length <= 48;
+      }),
+      16,
+      { preferredDifficulty: difficulty, recordHistory: gameId === 'smart-match' }
+    );
     const seenRight = new Set<string>();
     const dynamicPairs: Array<{ id: string; left: string; right: string; exp: string }> = [];
-    for (const q of questions) {
+    for (const q of candidates) {
       const rightText = q.options[q.correctIndex] || '';
-      if (!rightText || rightText.length > 48 || seenRight.has(rightText)) continue;
+      if (!rightText || seenRight.has(rightText)) continue;
       seenRight.add(rightText);
       dynamicPairs.push({
         id: q.id,
@@ -93,19 +97,28 @@ export function BoardPuzzleGames({ gameId, difficulty, questions, onFinish }: Bo
         right: rightText,
         exp: q.explanation,
       });
-      if (dynamicPairs.length >= 6) break;
+      if (dynamicPairs.length >= targetPairs) break;
     }
-    if (dynamicPairs.length >= 6) return dynamicPairs;
 
-    return [
+    const fallbackPool = [
       { id: 'm1', left: '1/2 bằng phân số nào?', right: '2/4', exp: 'Nhân tử và mẫu của 1/2 với 2 được 2/4.' },
       { id: 'm2', left: 'Hành tinh gần Mặt Trời nhất', right: 'Sao Thủy', exp: 'Sao Thủy là hành tinh gần Mặt Trời nhất.' },
       { id: 'm3', left: 'Môi trường pH = 7', right: 'Trung tính', exp: 'Nước tinh khiết có pH = 7 là trung tính.' },
       { id: 'm4', left: 'Đơn vị cường độ dòng điện', right: 'Ampe (A)', exp: 'Cường độ dòng điện đo bằng đơn vị Ampe.' },
       { id: 'm5', left: 'Thủ lĩnh trận Bạch Đằng 938', right: 'Ngô Quyền', exp: 'Ngô Quyền chỉ huy đại thắng năm 938.' },
       { id: 'm6', left: 'Nóc nhà Đông Dương', right: 'Fansipan', exp: 'Đỉnh Fansipan cao 3.147m ở Hoàng Liên Sơn.' },
+      { id: 'm7', left: 'Khí cây hấp thụ khi quang hợp', right: 'CO2', exp: 'Cây hấp thụ CO2 và nhả khí O2.' },
+      { id: 'm8', left: 'Số nguyên tố chẵn duy nhất', right: '2', exp: 'Số 2 chỉ có đúng hai ước là 1 và 2.' },
     ];
-  }, [questions]);
+    for (const fb of fallbackPool) {
+      if (dynamicPairs.length >= targetPairs) break;
+      if (!seenRight.has(fb.right)) {
+        seenRight.add(fb.right);
+        dynamicPairs.push(fb);
+      }
+    }
+    return dynamicPairs.slice(0, targetPairs);
+  }, [questions, difficulty, gameId, targetPairs]);
 
   const sortedRight = useMemo(
     () => [...matchPairs].sort((a, b) => a.right.localeCompare(b.right)),
@@ -138,13 +151,13 @@ export function BoardPuzzleGames({ gameId, difficulty, questions, onFinish }: Bo
   }, []);
 
   // ---------------- 2. SECRET CROSSWORD ----------------
-  const [cwSetIdx, setCwSetIdx] = useState(0);
+  const [cwSetIdx, setCwSetIdx] = useState(() => Math.floor(Math.random() * CROSSWORD_SETS.length));
   const activeCrossword = CROSSWORD_SETS[cwSetIdx % CROSSWORD_SETS.length];
-  const crosswordRows = activeCrossword.rows;
+  const crosswordRows = difficulty === 'easy' ? activeCrossword.rows.slice(0, 3) : activeCrossword.rows;
   const [activeRowId, setActiveRowId] = useState<number>(0);
   const [cwInputs, setCwInputs] = useState<Record<number, string>>({});
   const [cwSolved, setCwSolved] = useState<Record<number, boolean>>({});
-  const [cwHintsLeft, setCwHintsLeft] = useState(2);
+  const [cwHintsLeft, setCwHintsLeft] = useState(initialCwHints);
   const [cwWrongRow, setCwWrongRow] = useState<number | null>(null);
 
   // ---------------- 3. LUCKY WHEEL ----------------
@@ -157,6 +170,15 @@ export function BoardPuzzleGames({ gameId, difficulty, questions, onFinish }: Bo
     { label: 'Siêu cấp x3', mult: 3, bonus: 25, color: '#DC2626' },
   ];
 
+  const wheelDeck = useMemo(
+    () =>
+      selectDiverseQuestions(questions, wheelTotalRounds, {
+        preferredDifficulty: difficulty,
+        recordHistory: gameId === 'lucky-wheel',
+      }),
+    [questions, difficulty, gameId, wheelTotalRounds]
+  );
+
   const [wheelAngle, setWheelAngle] = useState(0);
   const [spinning, setSpinning] = useState(false);
   const [landedSlice, setLandedSlice] = useState<(typeof wheelSlices)[number] | null>(null);
@@ -167,18 +189,27 @@ export function BoardPuzzleGames({ gameId, difficulty, questions, onFinish }: Bo
 
   // ---------------- 4. LEARNING BINGO (Fixed & Dynamic!) ----------------
   const bingoSetup = useMemo(() => {
+    const candidates = selectDiverseQuestions(
+      questions.filter((q) => {
+        const ans = (q.options[q.correctIndex] || '').trim();
+        return ans.length > 0 && ans.length <= 34;
+      }),
+      25,
+      { preferredDifficulty: difficulty, recordHistory: gameId === 'learning-bingo' }
+    );
+
     const picked: Array<{ q: string; ans: string; exp: string }> = [];
     const usedAnswers = new Set<string>();
 
-    for (const q of questions) {
+    for (const q of candidates) {
       const ans = (q.options[q.correctIndex] || '').trim();
-      if (!ans || ans.length > 34 || usedAnswers.has(ans.toLowerCase())) continue;
+      if (!ans || usedAnswers.has(ans.toLowerCase())) continue;
       usedAnswers.add(ans.toLowerCase());
       picked.push({ q: q.prompt, ans, exp: q.explanation });
       if (picked.length >= 15) break;
     }
 
-    for (const fb of FALLBACK_BINGO_ITEMS) {
+    for (const fb of shuffleArray(FALLBACK_BINGO_ITEMS)) {
       if (picked.length >= 15) break;
       if (!usedAnswers.has(fb.ans.toLowerCase())) {
         usedAnswers.add(fb.ans.toLowerCase());
@@ -195,7 +226,7 @@ export function BoardPuzzleGames({ gameId, difficulty, questions, onFinish }: Bo
       board: boardLabels.slice(0, 16),
       questions: shuffledQuestions,
     };
-  }, [questions]);
+  }, [questions, difficulty, gameId]);
 
   const [markedCells, setMarkedCells] = useState<number[]>([5]);
   const [bingoQIdx, setBingoQIdx] = useState(0);
@@ -343,11 +374,11 @@ export function BoardPuzzleGames({ gameId, difficulty, questions, onFinish }: Bo
                 setSelectedLeft(null);
                 setFlippedUids([]);
               }}
-              className={`px-3.5 py-1.5 rounded-lg text-xs font-semibold transition-colors ${
+              className={`min-h-[40px] px-3.5 py-1.5 rounded-lg text-xs font-semibold transition-colors ${
                 matchMode === 'memory' ? 'bg-white text-teal-800 shadow-sm' : 'text-slate-600'
               }`}
             >
-              Lật thẻ trí nhớ (3x4)
+              Lật thẻ trí nhớ ({matchPairs.length * 2} thẻ)
             </button>
           </div>
           <span className="text-xs text-slate-500">
@@ -537,7 +568,7 @@ export function BoardPuzzleGames({ gameId, difficulty, questions, onFinish }: Bo
                 setCwSetIdx((i) => i + 1);
                 setCwInputs({});
                 setCwSolved({});
-                setCwHintsLeft(2);
+                setCwHintsLeft(initialCwHints);
                 setActiveRowId(0);
               }}
               className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white/15 hover:bg-white/25 text-xs font-semibold border border-white/20"
@@ -649,7 +680,7 @@ export function BoardPuzzleGames({ gameId, difficulty, questions, onFinish }: Bo
 
   // ==================== RENDER: LUCKY WHEEL ====================
   if (gameId === 'lucky-wheel') {
-    const wheelQuestion = questions[wheelRound % questions.length];
+    const wheelQuestion = wheelDeck[wheelRound % wheelDeck.length];
 
     function spinWheel() {
       if (spinning || landedSlice) return;
@@ -690,13 +721,13 @@ export function BoardPuzzleGames({ gameId, difficulty, questions, onFinish }: Bo
     }
 
     function nextWheelRound() {
-      if (wheelRound + 1 >= 5) {
+      if (wheelRound + 1 >= wheelTotalRounds) {
         soundFx.victory();
         onFinish({
           score: wheelScore,
           correctCount: wheelCorrect,
-          totalCount: 5,
-          summaryText: `Hoàn thành 5 lượt Vòng quay may mắn với ${wheelScore} điểm!`,
+          totalCount: wheelTotalRounds,
+          summaryText: `Hoàn thành ${wheelTotalRounds} lượt Vòng quay may mắn với ${wheelScore} điểm!`,
         });
       } else {
         setWheelRound((r) => r + 1);
@@ -724,7 +755,9 @@ export function BoardPuzzleGames({ gameId, difficulty, questions, onFinish }: Bo
               />
               <div>
                 <div className="font-display font-bold text-base">Vòng quay May mắn Tri thức</div>
-                <div className="text-xs text-amber-200">Lượt {wheelRound + 1}/5</div>
+                <div className="text-xs text-amber-200">
+                  Lượt {wheelRound + 1}/{wheelTotalRounds}
+                </div>
               </div>
             </div>
             <div className="font-mono text-sm font-bold text-amber-300 tabular-nums">Điểm: {wheelScore}</div>
@@ -812,7 +845,7 @@ export function BoardPuzzleGames({ gameId, difficulty, questions, onFinish }: Bo
               className="inline-flex items-center gap-2 px-6 py-3 rounded-xl bg-amber-400 hover:bg-amber-300 disabled:bg-slate-200 text-slate-950 font-bold text-sm shadow-sm"
             >
               <RefreshCw className={`w-4 h-4 ${spinning ? 'animate-spin' : ''}`} />
-              {spinning ? 'Đang quay...' : `Quay lượt ${wheelRound + 1}/5`}
+              {spinning ? 'Đang quay...' : `Quay lượt ${wheelRound + 1}/${wheelTotalRounds}`}
             </motion.button>
           </div>
 
@@ -842,7 +875,7 @@ export function BoardPuzzleGames({ gameId, difficulty, questions, onFinish }: Bo
                         type="button"
                         disabled={wheelChosen !== null}
                         onClick={() => answerWheel(optIdx)}
-                        className={`text-left px-4 py-2.5 rounded-xl border-2 text-sm transition-colors ${
+                        className={`min-h-[44px] text-left px-4 py-2.5 rounded-xl border-2 text-sm transition-colors ${
                           wheelChosen !== null && optIdx === wheelQuestion.correctIndex
                             ? 'bg-emerald-50 border-emerald-500 font-semibold'
                             : wheelChosen === optIdx
@@ -860,9 +893,9 @@ export function BoardPuzzleGames({ gameId, difficulty, questions, onFinish }: Bo
                       <button
                         type="button"
                         onClick={nextWheelRound}
-                        className="px-4 py-2 rounded-lg bg-teal-700 hover:bg-teal-800 text-white text-xs font-bold shrink-0"
+                        className="min-h-[44px] px-4 py-2 rounded-lg bg-teal-700 hover:bg-teal-800 text-white text-xs font-bold shrink-0"
                       >
-                        {wheelRound + 1 >= 5 ? 'Xem kết quả' : 'Lượt tiếp theo'}
+                        {wheelRound + 1 >= wheelTotalRounds ? 'Xem kết quả' : 'Lượt tiếp theo'}
                       </button>
                     </div>
                   )}
@@ -878,7 +911,7 @@ export function BoardPuzzleGames({ gameId, difficulty, questions, onFinish }: Bo
                     Sẵn sàng cho lượt quay thứ {wheelRound + 1}!
                   </div>
                   <p className="text-xs text-slate-600">
-                    Bấm <strong>Quay lượt {wheelRound + 1}/5</strong> bên trái để nhận hệ số nhân điểm tới x3 và mở câu hỏi.
+                    Bấm <strong>Quay lượt {wheelRound + 1}/{wheelTotalRounds}</strong> bên trái để nhận hệ số nhân điểm tới x3 và mở câu hỏi.
                   </p>
                 </motion.div>
               )}

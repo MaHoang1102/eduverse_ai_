@@ -111,6 +111,20 @@ class SoundEffects {
     this.playTone(630, 0.08, 'sine', 0.05, 0.04);
   }
 
+  pop(): void {
+    this.playTone(580, 0.05, 'sine', 0, 0.06);
+    this.playTone(760, 0.07, 'triangle', 0.03, 0.05);
+  }
+
+  tileSwap(): void {
+    this.playTone(460, 0.05, 'triangle', 0, 0.05);
+    this.playTone(590, 0.06, 'triangle', 0.04, 0.05);
+  }
+
+  tickUrgent(): void {
+    this.playTone(920, 0.05, 'square', 0, 0.035);
+  }
+
   victory(): void {
     [523.25, 659.25, 783.99, 1046.5].forEach((freq, idx) => {
       this.playTone(freq, 0.22, 'triangle', idx * 0.09, 0.1);

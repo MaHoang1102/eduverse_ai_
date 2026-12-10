@@ -1,6 +1,15 @@
 import { useEffect, useMemo, useState } from 'react';
 import { ArrowLeft, ArrowRight, Award, BookOpen, CheckCircle2, Clock, Lightbulb, Play, Sparkles } from 'lucide-react';
-import { LESSON_IMAGES, SCENE_IMAGES, SUBJECTS, getLevelLabel, getSubjectLabel } from '../constants/catalog.ts';
+import {
+  LESSON_IMAGES,
+  SCENE_IMAGES,
+  SUBJECTS,
+  formatGradeTitle,
+  getLevelLabel,
+  getSubjectLabel,
+  getUserGradeChoice,
+  matchesGradeChoice,
+} from '../constants/catalog.ts';
 import type { Assignment, EducationLevel, GradeChoice, Lesson, Question, UserProfile } from '../types.ts';
 import { apiFetch } from '../utils/api.ts';
 import { soundFx } from '../utils/sound.ts';
@@ -25,13 +34,13 @@ export function LessonsView({
   assignments,
   allQuestions,
   initialLessonId,
-  initialGradeFilter = 'all',
   initialSubjectFilter = 'all',
   onUserUpdated,
   onCurriculumUpdated,
   onLaunchGameFromLesson,
 }: LessonsViewProps) {
-  const [gradeFilter, setGradeFilter] = useState<GradeChoice>(initialGradeFilter);
+  const activeGrade = getUserGradeChoice(user);
+  const gradeTitle = formatGradeTitle(activeGrade);
   const [subjectFilter, setSubjectFilter] = useState<string>(initialSubjectFilter);
   const [activeLesson, setActiveLesson] = useState<Lesson | null>(null);
   const [activeAssignment, setActiveAssignment] = useState<Assignment | null>(null);
@@ -45,28 +54,29 @@ export function LessonsView({
 
   useEffect(() => {
     if (initialLessonId) {
-      const found = lessons.find((l) => l.id === initialLessonId);
+      const found = lessons.find((l) => l.id === initialLessonId && matchesGradeChoice(l, activeGrade));
       if (found) openLesson(found);
     }
-  }, [initialLessonId, lessons]);
+  }, [initialLessonId, lessons, activeGrade]);
 
   useEffect(() => {
-    setGradeFilter(initialGradeFilter);
     setSubjectFilter(initialSubjectFilter);
-  }, [initialGradeFilter, initialSubjectFilter]);
+  }, [initialSubjectFilter]);
 
   const filteredLessons = useMemo(() => {
     return lessons.filter((lesson) => {
-      const matchGrade =
-        gradeFilter === 'all'
-          ? true
-          : gradeFilter === 'mam_non' || gradeFilter === 'gdtx'
-            ? lesson.level === gradeFilter
-            : lesson.gradeNumber === gradeFilter;
+      const matchGrade = matchesGradeChoice(lesson, activeGrade);
       const matchSubject = subjectFilter === 'all' || lesson.subjectId === subjectFilter;
       return matchGrade && matchSubject;
     });
-  }, [lessons, gradeFilter, subjectFilter]);
+  }, [lessons, activeGrade, subjectFilter]);
+
+  const visibleAssignments = useMemo(() => {
+    return assignments.filter((assign) => {
+      if (assign.classId === 'class_6a') return activeGrade === 6;
+      return true;
+    });
+  }, [assignments, activeGrade]);
 
   function openLesson(lesson: Lesson) {
     soundFx.click();
@@ -148,23 +158,15 @@ export function LessonsView({
 
   async function generateStudyPackForFilter() {
     const resolvedSubject = subjectFilter === 'all' ? 'toan' : subjectFilter;
-    const resolvedGradeLabel =
-      gradeFilter === 'mam_non'
-        ? 'Mầm non'
-        : gradeFilter === 'gdtx'
-          ? 'GDTX'
-          : typeof gradeFilter === 'number'
-            ? `Lớp ${gradeFilter}`
-            : user.gradeLabel;
     const resolvedLevel: EducationLevel =
-      gradeFilter === 'mam_non'
+      activeGrade === 'mam_non'
         ? 'mam_non'
-        : gradeFilter === 'gdtx'
+        : activeGrade === 'gdtx'
           ? 'gdtx'
-          : typeof gradeFilter === 'number'
-            ? gradeFilter <= 5
+          : typeof activeGrade === 'number'
+            ? activeGrade <= 5
               ? 'tieu_hoc'
-              : gradeFilter <= 9
+              : activeGrade <= 9
                 ? 'thcs'
                 : 'thpt'
             : user.level;
@@ -179,8 +181,8 @@ export function LessonsView({
       }>('/api/ai/generate-study-pack', {
         method: 'POST',
         body: JSON.stringify({
-          gradeNumber: typeof gradeFilter === 'number' ? gradeFilter : user.gradeNumber,
-          gradeLabel: resolvedGradeLabel,
+          gradeNumber: typeof activeGrade === 'number' ? activeGrade : user.gradeNumber,
+          gradeLabel: gradeTitle,
           level: resolvedLevel,
           subjectId: resolvedSubject,
           subjectLabel: getSubjectLabel(resolvedSubject),
@@ -307,8 +309,11 @@ export function LessonsView({
               <button
                 key={item.id}
                 type="button"
-                onClick={() => setTab(item.id)}
-                className={`px-3 py-1.5 rounded-md text-xs font-semibold transition-colors whitespace-nowrap ${
+                onClick={() => {
+                  soundFx.click();
+                  setTab(item.id);
+                }}
+                className={`min-h-[40px] px-3 py-1.5 rounded-md text-xs font-semibold transition-colors whitespace-nowrap ${
                   tab === item.id ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-600 hover:text-slate-900'
                 }`}
               >
@@ -596,16 +601,16 @@ export function LessonsView({
       <div className="bg-white border border-slate-200 rounded-2xl overflow-hidden grid grid-cols-1 lg:grid-cols-12 items-stretch">
         <div className="lg:col-span-8 p-6 flex flex-col justify-center gap-2">
           <h1 className="font-display text-2xl sm:text-3xl font-bold text-slate-900">
-            Kho Bài học Lớp 1 – 12
+            Kho Bài học {gradeTitle}
           </h1>
           <p className="text-sm text-slate-600">
-            Chọn lớp và môn học để xem bài giảng trực quan, mô phỏng tương tác và làm bài kiểm tra.
+            13 môn học và bài giảng tương tác dành riêng cho {gradeTitle} — rút gọn đúng khối lớp của bạn.
           </p>
         </div>
         <div className="lg:col-span-4 bg-slate-100">
           <img
             src={SCENE_IMAGES.homeHero}
-            alt="Học sinh khám phá kho bài học EDUVERSE AI"
+            alt={`Học sinh khám phá kho bài học ${gradeTitle}`}
             referrerPolicy="no-referrer"
             className="w-full h-36 lg:h-full object-cover"
           />
@@ -613,33 +618,21 @@ export function LessonsView({
       </div>
 
       <div className="bg-white border border-slate-200 rounded-2xl p-4 flex flex-wrap items-center justify-between gap-3">
-        <div className="flex flex-wrap items-center gap-2.5">
-          <select
-            aria-label="Lọc theo lớp học"
-            value={String(gradeFilter)}
-            onChange={(e) => {
-              const val = e.target.value;
-              setGradeFilter(val === 'all' || val === 'mam_non' || val === 'gdtx' ? val : Number(val));
-            }}
-            className="px-3.5 py-2 rounded-xl border border-slate-300 bg-slate-50 text-xs font-semibold text-slate-900"
-          >
-            <option value="all">Tất cả khối lớp</option>
-            <option value="mam_non">Mầm non</option>
-            {Array.from({ length: 12 }, (_, idx) => idx + 1).map((g) => (
-              <option key={g} value={g}>
-                Lớp {g}
-              </option>
-            ))}
-            <option value="gdtx">Giáo dục thường xuyên</option>
-          </select>
+        <div className="flex flex-wrap items-center gap-3">
+          <span className="text-xs font-bold text-teal-800">
+            Khối lớp: {gradeTitle}
+          </span>
 
           <select
             aria-label="Lọc theo môn học"
             value={subjectFilter}
-            onChange={(e) => setSubjectFilter(e.target.value)}
-            className="px-3.5 py-2 rounded-xl border border-slate-300 bg-slate-50 text-xs font-semibold text-slate-900"
+            onChange={(e) => {
+              soundFx.click();
+              setSubjectFilter(e.target.value);
+            }}
+            className="min-h-[44px] px-3.5 py-2 rounded-xl border border-slate-300 bg-slate-50 text-xs sm:text-sm font-semibold text-slate-900"
           >
-            <option value="all">Tất cả 13 môn học</option>
+            <option value="all">Tất cả 13 môn học {gradeTitle}</option>
             {SUBJECTS.map((sub) => (
               <option key={sub.id} value={sub.id}>
                 {sub.label}
@@ -647,30 +640,32 @@ export function LessonsView({
             ))}
           </select>
 
-          {(gradeFilter !== 'all' || subjectFilter !== 'all') && (
+          {subjectFilter !== 'all' && (
             <button
               type="button"
               onClick={() => {
-                setGradeFilter('all');
+                soundFx.click();
                 setSubjectFilter('all');
               }}
-              className="px-3 py-2 rounded-xl border border-slate-200 text-xs font-medium text-slate-600 hover:bg-slate-50"
+              className="min-h-[44px] px-3.5 py-2 rounded-xl border border-slate-200 text-xs font-medium text-slate-600 hover:bg-slate-50"
             >
-              Xem tất cả
+              Xem đủ 13 môn
             </button>
           )}
         </div>
 
         <div className="text-xs font-mono text-slate-500 tabular-nums">
-          Hiển thị {filteredLessons.length} bài học
+          Hiển thị {filteredLessons.length} bài học {gradeTitle}
         </div>
       </div>
 
-      {assignments.length > 0 && (
+      {visibleAssignments.length > 0 && (
         <section className="space-y-3">
-          <h2 className="font-display text-lg font-bold text-slate-900">Bài tập & Đề kiểm tra giáo viên giao</h2>
+          <h2 className="font-display text-lg font-bold text-slate-900">
+            Bài tập & Đề kiểm tra giáo viên giao ({gradeTitle})
+          </h2>
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-            {assignments.map((assign) => {
+            {visibleAssignments.map((assign) => {
               const completed = assign.completedBy.find((c) => c.studentId === user.id);
               return (
                 <div
@@ -700,15 +695,15 @@ export function LessonsView({
 
       <section className="space-y-3">
         <h2 className="font-display text-lg font-bold text-slate-900">
-          Danh sách bài học tương tác ({filteredLessons.length})
+          Danh sách bài học {gradeTitle} ({filteredLessons.length})
         </h2>
 
         {filteredLessons.length === 0 ? (
           <div className="bg-white border border-slate-200 rounded-2xl p-8 text-center space-y-4">
             <BookOpen className="w-10 h-10 text-slate-400 mx-auto" />
-            <div className="font-semibold text-slate-800">Chưa có bài học dựng sẵn khớp bộ lọc hiện tại</div>
+            <div className="font-semibold text-slate-800">Chưa có bài học cho môn này ở {gradeTitle}</div>
             <p className="text-sm text-slate-500">
-              Bạn có thể tạo ngay 1 bài học tương tác kèm 6 câu đố đúng lớp & môn đã chọn, hoặc chuyển về xem tất cả.
+              Bạn có thể tạo ngay 1 bài học tương tác kèm 6 câu đố đúng môn đã chọn hoặc quay lại xem đủ 13 môn.
             </p>
             {packError && (
               <div className="max-w-md mx-auto p-3 rounded-lg bg-red-50 border border-red-200 text-xs text-red-800">
@@ -723,17 +718,14 @@ export function LessonsView({
                 className="inline-flex items-center gap-1.5 px-4 py-2 bg-teal-700 hover:bg-teal-800 disabled:bg-slate-400 text-white text-xs font-semibold rounded-lg"
               >
                 <Sparkles className="w-3.5 h-3.5" />
-                {generatingPack ? 'Đang tạo bài học...' : 'Tạo bài học & 6 câu đố đúng chủ đề này'}
+                {generatingPack ? 'Đang tạo bài học...' : `Tạo bài học ${gradeTitle}`}
               </button>
               <button
                 type="button"
-                onClick={() => {
-                  setGradeFilter('all');
-                  setSubjectFilter('all');
-                }}
+                onClick={() => setSubjectFilter('all')}
                 className="px-4 py-2 border border-slate-300 bg-white hover:bg-slate-50 text-slate-800 text-xs font-semibold rounded-lg"
               >
-                Xem tất cả bài học
+                Xem đủ 13 môn {gradeTitle}
               </button>
             </div>
           </div>
@@ -781,7 +773,7 @@ export function LessonsView({
                     <button
                       type="button"
                       onClick={() => openLesson(lesson)}
-                      className="px-4 py-2 rounded-lg bg-teal-700 hover:bg-teal-800 text-white text-xs font-semibold whitespace-nowrap"
+                      className="min-h-[44px] px-4 py-2 rounded-xl bg-teal-700 hover:bg-teal-800 text-white text-xs font-semibold whitespace-nowrap"
                     >
                       {isDone ? 'Ôn tập lại' : 'Bắt đầu học'}
                     </button>

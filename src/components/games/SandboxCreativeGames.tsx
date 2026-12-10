@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type PointerEvent } from 'react';
+import { useEffect, useMemo, useRef, useState, type PointerEvent } from 'react';
 import { motion } from 'motion/react';
 import {
   CheckCircle2,
@@ -13,6 +13,7 @@ import {
 import { GAME_IMAGES, SCENE_IMAGES } from '../../constants/catalog.ts';
 import type { Question, UserProfile } from '../../types.ts';
 import { apiFetch } from '../../utils/api.ts';
+import { selectDiverseQuestions } from '../../utils/questionPool.ts';
 import { soundFx } from '../../utils/sound.ts';
 import type { GameFinishPayload } from './QuizActionGames.tsx';
 
@@ -87,6 +88,14 @@ export function SandboxCreativeGames({
   const [earnedBricks, setEarnedBricks] = useState(0);
   const [cityStreak, setCityStreak] = useState(0);
 
+  const cityDeck = useMemo(
+    () =>
+      selectDiverseQuestions(questions, Math.min(12, Math.max(6, questions.length)), {
+        recordHistory: gameId === 'knowledge-city',
+      }),
+    [questions, gameId]
+  );
+
   // ---------------- 2. JUNIOR SCIENTIST ----------------
   const [acidDrops, setAcidDrops] = useState(2);
   const [baseDrops, setBaseDrops] = useState(2);
@@ -94,42 +103,47 @@ export function SandboxCreativeGames({
   const [labChoice, setLabChoice] = useState<number | null>(null);
 
   // ---------------- 3. KNOWLEDGE DETECTIVE ----------------
-  const detectiveCases =
-    questions.length >= 3
-      ? questions.slice(0, 4).map((q, idx) => ({
-          clueTitle: `Hồ sơ #${idx + 1}: Manh mối hiện trường`,
-          clueDetail: q.hint,
-          question: q.prompt,
-          options: q.options,
-          correctIndex: q.correctIndex,
-          exp: q.explanation,
-        }))
-      : [
-          {
-            clueTitle: 'Hồ sơ #1: Dấu vết tại Phòng Thí nghiệm',
-            clueDetail: 'Chiếc cốc thủy tinh làm giấy quỳ tím chuyển sang màu đỏ tươi.',
-            question: 'Dung dịch trong cốc thuộc loại nào?',
-            options: ['Dung dịch Axit', 'Dung dịch Bazơ', 'Nước tinh khiết'],
-            correctIndex: 0,
-            exp: 'Axit làm giấy quỳ tím chuyển sang màu đỏ.',
-          },
-          {
-            clueTitle: 'Hồ sơ #2: Mảnh giấy mật mã Toán học',
-            clueDetail: 'Két sắt chỉ mở khi nhập chu vi hình chữ nhật dài 12 cm, rộng 8 cm.',
-            question: 'Mật mã chu vi cần nhập là bao nhiêu?',
-            options: ['20 cm', '40 cm', '96 cm'],
-            correctIndex: 1,
-            exp: 'Chu vi = (12 + 8) x 2 = 40 cm.',
-          },
-          {
-            clueTitle: 'Hồ sơ #3: Bản đồ thiên văn',
-            clueDetail: 'Hành tinh nằm ngay sát Mặt Trời nhất bị che khuất trên bản đồ.',
-            question: 'Tên hành tinh đó là gì?',
-            options: ['Sao Kim', 'Sao Thủy', 'Sao Hỏa'],
-            correctIndex: 1,
-            exp: 'Sao Thủy là hành tinh ở quỹ đạo trong cùng gần Mặt Trời nhất.',
-          },
-        ];
+  const detectiveCases = useMemo(() => {
+    const picked = selectDiverseQuestions(questions, 4, {
+      recordHistory: gameId === 'knowledge-detective',
+    });
+    if (picked.length >= 3) {
+      return picked.map((q, idx) => ({
+        clueTitle: `Hồ sơ #${idx + 1}: Manh mối hiện trường`,
+        clueDetail: q.hint,
+        question: q.prompt,
+        options: q.options,
+        correctIndex: q.correctIndex,
+        exp: q.explanation,
+      }));
+    }
+    return [
+      {
+        clueTitle: 'Hồ sơ #1: Dấu vết tại Phòng Thí nghiệm',
+        clueDetail: 'Chiếc cốc thủy tinh làm giấy quỳ tím chuyển sang màu đỏ tươi.',
+        question: 'Dung dịch trong cốc thuộc loại nào?',
+        options: ['Dung dịch Axit', 'Dung dịch Bazơ', 'Nước tinh khiết'],
+        correctIndex: 0,
+        exp: 'Axit làm giấy quỳ tím chuyển sang màu đỏ.',
+      },
+      {
+        clueTitle: 'Hồ sơ #2: Mảnh giấy mật mã Toán học',
+        clueDetail: 'Két sắt chỉ mở khi nhập chu vi hình chữ nhật dài 12 cm, rộng 8 cm.',
+        question: 'Mật mã chu vi cần nhập là bao nhiêu?',
+        options: ['20 cm', '40 cm', '96 cm'],
+        correctIndex: 1,
+        exp: 'Chu vi = (12 + 8) x 2 = 40 cm.',
+      },
+      {
+        clueTitle: 'Hồ sơ #3: Bản đồ thiên văn',
+        clueDetail: 'Hành tinh nằm ngay sát Mặt Trời nhất bị che khuất trên bản đồ.',
+        question: 'Tên hành tinh đó là gì?',
+        options: ['Sao Kim', 'Sao Thủy', 'Sao Hỏa'],
+        correctIndex: 1,
+        exp: 'Sao Thủy là hành tinh ở quỹ đạo trong cùng gần Mặt Trời nhất.',
+      },
+    ];
+  }, [questions, gameId]);
 
   const [caseIdx, setCaseIdx] = useState(0);
   const [clueInspected, setClueInspected] = useState(false);
@@ -192,7 +206,7 @@ export function SandboxCreativeGames({
 
   // ==================== 1. KNOWLEDGE CITY ====================
   if (gameId === 'knowledge-city') {
-    const cityQuestion = questions[cityQIdx % questions.length];
+    const cityQuestion = cityDeck.length > 0 ? cityDeck[cityQIdx % cityDeck.length] : undefined;
     const unlockedCount = user.cityBuildings.filter((b) => b.unlocked).length;
 
     async function unlockBuilding(buildingId: string) {

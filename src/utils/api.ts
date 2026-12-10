@@ -49,16 +49,25 @@ export async function apiFetch<T>(url: string, options?: RequestInit): Promise<T
     const contentType = response.headers.get('content-type') || '';
     const text = await response.text();
 
-    // Static host (e.g. Vercel without Express backend) returns 404 or HTML for /api/*
+    // Static host or unavailable backend returns 404, 405, 5xx, or HTML for /api/*
     if (
       url.startsWith('/api/') &&
+      !url.startsWith('/api/ai/') &&
+      (response.status === 404 ||
+        response.status === 405 ||
+        response.status >= 500 ||
+        (!contentType.includes('application/json') && text.trimStart().startsWith('<')))
+    ) {
+      forceLocalMode = true;
+      return handleLocalApiRequest<T>(url, { ...options, headers: mergedHeaders });
+    }
+
+    if (
+      url.startsWith('/api/ai/') &&
       (response.status === 404 ||
         response.status === 405 ||
         (!contentType.includes('application/json') && text.trimStart().startsWith('<')))
     ) {
-      if (!url.startsWith('/api/ai/')) {
-        forceLocalMode = true;
-      }
       return handleLocalApiRequest<T>(url, { ...options, headers: mergedHeaders });
     }
 
@@ -68,6 +77,7 @@ export async function apiFetch<T>(url: string, options?: RequestInit): Promise<T
         data = JSON.parse(text);
       } catch {
         if (url.startsWith('/api/')) {
+          if (!url.startsWith('/api/ai/')) forceLocalMode = true;
           return handleLocalApiRequest<T>(url, { ...options, headers: mergedHeaders });
         }
         if (response.ok) {
@@ -97,14 +107,19 @@ export async function apiFetch<T>(url: string, options?: RequestInit): Promise<T
 
     return data as T;
   } catch (err) {
-    if (
-      url.startsWith('/api/') &&
-      (err instanceof TypeError || (err instanceof Error && err.message.includes('Failed to fetch')))
-    ) {
-      if (!url.startsWith('/api/ai/')) {
-        forceLocalMode = true;
+    if (url.startsWith('/api/')) {
+      const isNetworkOrParse =
+        err instanceof TypeError ||
+        (err instanceof Error &&
+          (err.message.includes('Failed to fetch') ||
+            err.message.includes('NetworkError') ||
+            err.message.includes('Load failed')));
+      if (isNetworkOrParse) {
+        if (!url.startsWith('/api/ai/')) {
+          forceLocalMode = true;
+        }
+        return handleLocalApiRequest<T>(url, { ...options, headers: mergedHeaders });
       }
-      return handleLocalApiRequest<T>(url, { ...options, headers: mergedHeaders });
     }
     throw err;
   }

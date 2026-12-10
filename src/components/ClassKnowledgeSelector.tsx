@@ -1,6 +1,13 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { ArrowRight, BookOpen, Gamepad2, Sparkles } from 'lucide-react';
-import { LESSON_IMAGES, SUBJECTS, getSubjectLabel } from '../constants/catalog.ts';
+import {
+  LESSON_IMAGES,
+  SUBJECTS,
+  formatGradeTitle,
+  getSubjectLabel,
+  getUserGradeChoice,
+  matchesGradeChoice,
+} from '../constants/catalog.ts';
 import type { EducationLevel, GradeChoice, Lesson, Question, SubjectId, UserProfile } from '../types.ts';
 import { apiFetch } from '../utils/api.ts';
 import { soundFx } from '../utils/sound.ts';
@@ -27,19 +34,6 @@ function resolveLevelFromGrade(grade: GradeChoice): EducationLevel {
   return 'thcs';
 }
 
-function formatGradeTitle(grade: GradeChoice): string {
-  if (grade === 'mam_non') return 'Mầm non';
-  if (grade === 'gdtx') return 'GDTX';
-  if (typeof grade === 'number') return `Lớp ${grade}`;
-  return 'Tất cả lớp';
-}
-
-function matchesGradeItem(item: { level: EducationLevel; gradeNumber?: number }, grade: GradeChoice): boolean {
-  if (grade === 'all') return true;
-  if (grade === 'mam_non' || grade === 'gdtx') return item.level === grade;
-  return item.gradeNumber === grade;
-}
-
 export function ClassKnowledgeSelector({
   user,
   lessons,
@@ -50,13 +44,19 @@ export function ClassKnowledgeSelector({
   onStartStudy,
   onStartPlay,
 }: ClassKnowledgeSelectorProps) {
-  const [selectedGrade, setSelectedGrade] = useState<GradeChoice>(
-    user.level === 'mam_non' ? 'mam_non' : user.level === 'gdtx' ? 'gdtx' : user.gradeNumber || 6
-  );
+  const userGrade = getUserGradeChoice(user);
+  const [selectedGrade, setSelectedGrade] = useState<GradeChoice>(userGrade);
   const [selectedSubject, setSelectedSubject] = useState<SubjectId>(user.preferredSubjectId || 'toan');
+  const [showGradeSwitch, setShowGradeSwitch] = useState(false);
   const [applying, setApplying] = useState(false);
   const [generating, setGenerating] = useState(false);
   const [genError, setGenError] = useState<string | null>(null);
+
+  useEffect(() => {
+    setSelectedGrade(userGrade);
+    setSelectedSubject(user.preferredSubjectId || 'toan');
+    setShowGradeSwitch(false);
+  }, [userGrade, user.preferredSubjectId]);
 
   const gradeTitle = formatGradeTitle(selectedGrade);
   const subjectTitle = getSubjectLabel(selectedSubject);
@@ -65,38 +65,40 @@ export function ClassKnowledgeSelector({
   const subjectQuestionCounts = useMemo(() => {
     const map: Record<string, number> = {};
     for (const sub of SUBJECTS) {
-      map[sub.id] = questions.filter((q) => matchesGradeItem(q, selectedGrade) && q.subjectId === sub.id).length;
+      map[sub.id] = questions.filter((q) => matchesGradeChoice(q, selectedGrade) && q.subjectId === sub.id).length;
     }
     return map;
   }, [questions, selectedGrade]);
 
   const matchingLessons = useMemo(
-    () => lessons.filter((l) => matchesGradeItem(l, selectedGrade) && l.subjectId === selectedSubject),
+    () => lessons.filter((l) => matchesGradeChoice(l, selectedGrade) && l.subjectId === selectedSubject),
     [lessons, selectedGrade, selectedSubject]
   );
 
   const matchingQuestions = useMemo(
-    () => questions.filter((q) => matchesGradeItem(q, selectedGrade) && q.subjectId === selectedSubject),
+    () => questions.filter((q) => matchesGradeChoice(q, selectedGrade) && q.subjectId === selectedSubject),
     [questions, selectedGrade, selectedSubject]
   );
 
-  async function persistProfileSelection() {
+  async function persistProfileSelection(gradeToSave = selectedGrade, subjectToSave = selectedSubject) {
     setApplying(true);
     try {
+      const nextLevel = resolveLevelFromGrade(gradeToSave);
+      const nextGradeTitle = formatGradeTitle(gradeToSave);
       const nextGradeLabel =
-        typeof selectedGrade === 'number'
-          ? user.gradeNumber === selectedGrade && user.gradeLabel.startsWith(`Lớp ${selectedGrade}`)
+        typeof gradeToSave === 'number'
+          ? user.gradeNumber === gradeToSave && user.gradeLabel.startsWith(`Lớp ${gradeToSave}`)
             ? user.gradeLabel
-            : `Lớp ${selectedGrade}`
-          : gradeTitle;
+            : `Lớp ${gradeToSave}`
+          : nextGradeTitle;
 
       const res = await apiFetch<{ user: UserProfile }>('/api/profile', {
         method: 'PATCH',
         body: JSON.stringify({
-          level: activeLevel,
-          gradeNumber: typeof selectedGrade === 'number' ? selectedGrade : 0,
+          level: nextLevel,
+          gradeNumber: typeof gradeToSave === 'number' ? gradeToSave : 0,
           gradeLabel: nextGradeLabel,
-          preferredSubjectId: selectedSubject,
+          preferredSubjectId: subjectToSave,
         }),
       });
       onUserUpdated(res.user);
@@ -152,53 +154,74 @@ export function ClassKnowledgeSelector({
 
   return (
     <section className="bg-white border border-slate-200 rounded-2xl p-5 sm:p-6 space-y-5">
-      <div className="flex flex-col md:flex-row md:items-end justify-between gap-4">
-        <div>
+      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
+        <div className="space-y-1">
+          <div className="flex flex-wrap items-center gap-2 text-xs">
+            <span className="font-bold text-teal-800">Khối đang học: {gradeTitle}</span>
+            <span className="text-slate-300">·</span>
+            <button
+              type="button"
+              onClick={() => {
+                soundFx.click();
+                setShowGradeSwitch((prev) => !prev);
+              }}
+              className="font-semibold text-slate-600 hover:text-teal-700 underline py-1"
+            >
+              {showGradeSwitch ? 'Đóng' : 'Đổi lớp'}
+            </button>
+          </div>
           <h2 className="font-display text-lg sm:text-xl font-bold text-slate-900">
-            Chọn Lớp & Môn học để Học và Chơi
+            Học & Chơi kiến thức {gradeTitle}
           </h2>
-          <p className="text-xs sm:text-sm text-slate-600 mt-0.5">
-            Chọn lớp và môn bạn muốn học — bài học và câu đố trò chơi sẽ tự động lọc đúng chủ đề đó.
+          <p className="text-xs sm:text-sm text-slate-600">
+            Toàn bộ bài học và câu đố trò chơi được lọc gọn đúng chương trình {gradeTitle}.
           </p>
         </div>
 
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 w-full md:w-auto md:min-w-[420px]">
-          <div>
-            <label htmlFor="select-grade" className="block text-[11px] font-semibold text-slate-500 mb-1">
-              1. Chọn lớp học
-            </label>
-            <select
-              id="select-grade"
-              value={String(selectedGrade)}
-              onChange={(e) => {
-                soundFx.click();
-                const val = e.target.value;
-                setSelectedGrade(val === 'mam_non' || val === 'gdtx' ? val : Number(val));
-                setGenError(null);
-              }}
-              className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 bg-slate-50 text-sm font-semibold text-slate-900 focus:outline-none focus:ring-2 focus:ring-teal-600"
-            >
-              <option value="mam_non">Mầm non</option>
-              {Array.from({ length: 12 }, (_, idx) => idx + 1).map((g) => (
-                <option key={g} value={g}>
-                  Lớp {g}
-                </option>
-              ))}
-              <option value="gdtx">Giáo dục thường xuyên</option>
-            </select>
-          </div>
+        <div className="flex flex-wrap items-end gap-3 w-full md:w-auto">
+          {showGradeSwitch && (
+            <div className="w-full sm:w-44">
+              <label htmlFor="select-grade" className="block text-[11px] font-semibold text-slate-500 mb-1">
+                Chuyển khối lớp
+              </label>
+              <select
+                id="select-grade"
+                value={String(selectedGrade)}
+                onChange={(e) => {
+                  soundFx.click();
+                  const val = e.target.value;
+                  const nextGrade: GradeChoice = val === 'mam_non' || val === 'gdtx' ? val : Number(val);
+                  setSelectedGrade(nextGrade);
+                  setGenError(null);
+                  setShowGradeSwitch(false);
+                  void persistProfileSelection(nextGrade, selectedSubject);
+                }}
+                className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 bg-slate-50 text-sm font-semibold text-slate-900 focus:outline-none focus:ring-2 focus:ring-teal-600"
+              >
+                <option value="mam_non">Mầm non</option>
+                {Array.from({ length: 12 }, (_, idx) => idx + 1).map((g) => (
+                  <option key={g} value={g}>
+                    Lớp {g}
+                  </option>
+                ))}
+                <option value="gdtx">Giáo dục thường xuyên</option>
+              </select>
+            </div>
+          )}
 
-          <div>
+          <div className="w-full sm:w-64">
             <label htmlFor="select-subject" className="block text-[11px] font-semibold text-slate-500 mb-1">
-              2. Chọn môn học
+              Chọn môn học {gradeTitle}
             </label>
             <select
               id="select-subject"
               value={selectedSubject}
               onChange={(e) => {
                 soundFx.click();
-                setSelectedSubject(e.target.value as SubjectId);
+                const nextSub = e.target.value as SubjectId;
+                setSelectedSubject(nextSub);
                 setGenError(null);
+                void persistProfileSelection(selectedGrade, nextSub);
               }}
               className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 bg-slate-50 text-sm font-semibold text-slate-900 focus:outline-none focus:ring-2 focus:ring-teal-600"
             >
@@ -286,7 +309,7 @@ export function ClassKnowledgeSelector({
             type="button"
             disabled={applying}
             onClick={handleStudyAll}
-            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-slate-900 text-xs font-semibold whitespace-nowrap"
+            className="min-h-[44px] inline-flex items-center gap-1.5 px-4 py-2 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-slate-900 text-xs font-semibold whitespace-nowrap"
           >
             Xem bài học {subjectTitle}
             <ArrowRight className="w-3.5 h-3.5" />
@@ -295,7 +318,7 @@ export function ClassKnowledgeSelector({
             type="button"
             disabled={applying}
             onClick={handlePlayNow}
-            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold whitespace-nowrap"
+            className="min-h-[44px] inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold whitespace-nowrap"
           >
             <Gamepad2 className="w-4 h-4 text-amber-300" />
             Chơi câu đố {subjectTitle} {gradeTitle}

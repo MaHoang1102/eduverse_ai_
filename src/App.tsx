@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
+import { AnimatePresence, motion } from 'motion/react';
 import { ShieldCheck } from 'lucide-react';
 import { AiTutorView } from './components/AiTutorView.tsx';
 import { AuthModal } from './components/AuthModal.tsx';
@@ -8,6 +9,7 @@ import { LearnedLogView } from './components/LearnedLogView.tsx';
 import { LessonsView } from './components/LessonsView.tsx';
 import { Navbar } from './components/Navbar.tsx';
 import { SafetyReportModal } from './components/SafetyReportModal.tsx';
+import { getUserGradeChoice } from './constants/catalog.ts';
 import type {
   AppSection,
   Assignment,
@@ -18,6 +20,7 @@ import type {
   UserProfile,
 } from './types.ts';
 import { apiFetch, setSessionToken } from './utils/api.ts';
+import { handleLocalApiRequest } from './utils/localBackend.ts';
 
 export default function App() {
   const [user, setUser] = useState<UserProfile | null>(null);
@@ -25,7 +28,7 @@ export default function App() {
   const [loading, setLoading] = useState(true);
   const [activeSection, setActiveSection] = useState<AppSection>('home');
   const [initialLessonId, setInitialLessonId] = useState<string | null>(null);
-  const [selectedGradeFilter, setSelectedGradeFilter] = useState<GradeChoice>('all');
+  const [selectedGradeFilter, setSelectedGradeFilter] = useState<GradeChoice>(6);
   const [selectedSubjectFilter, setSelectedSubjectFilter] = useState<string>('all');
   const [lessons, setLessons] = useState<Lesson[]>([]);
   const [questions, setQuestions] = useState<Question[]>([]);
@@ -46,13 +49,28 @@ export default function App() {
       if (profileRes?.user) {
         setUser(profileRes.user);
         setAuthenticated(Boolean(profileRes.authenticated));
+        setSelectedGradeFilter(getUserGradeChoice(profileRes.user));
       }
       setLessons(Array.isArray(curriculumRes?.lessons) ? curriculumRes.lessons : []);
       setQuestions(Array.isArray(curriculumRes?.questions) ? curriculumRes.questions : []);
       setRecentGames(Array.isArray(recentRes?.recentGames) ? recentRes.recentGames : []);
       setAssignments(Array.isArray(assignRes?.assignments) ? assignRes.assignments : []);
     } catch {
-      // handled by loading state
+      try {
+        const profileRes = handleLocalApiRequest<{ user: UserProfile; authenticated?: boolean }>('/api/profile');
+        const curriculumRes = handleLocalApiRequest<{ lessons: Lesson[]; questions: Question[] }>('/api/curriculum');
+        const recentRes = handleLocalApiRequest<{ recentGames: GameRecord[] }>('/api/games/recent');
+        const assignRes = handleLocalApiRequest<{ assignments: Assignment[] }>('/api/student/assignments');
+        setUser(profileRes.user);
+        setAuthenticated(Boolean(profileRes.authenticated));
+        setSelectedGradeFilter(getUserGradeChoice(profileRes.user));
+        setLessons(curriculumRes.lessons);
+        setQuestions(curriculumRes.questions);
+        setRecentGames(recentRes.recentGames);
+        setAssignments(assignRes.assignments);
+      } catch {
+        // handled by loading state
+      }
     } finally {
       setLoading(false);
     }
@@ -93,6 +111,11 @@ export default function App() {
     setActiveSection('games');
   }
 
+  function handleUserUpdated(nextUser: UserProfile) {
+    setUser(nextUser);
+    setSelectedGradeFilter(getUserGradeChoice(nextUser));
+  }
+
   function handleOpenAuth(tab: 'login' | 'register') {
     setAuthModalTab(tab);
     setAuthModalOpen(true);
@@ -101,6 +124,9 @@ export default function App() {
   function handleAuthenticated(nextUser: UserProfile) {
     setUser(nextUser);
     setAuthenticated(true);
+    setSelectedGradeFilter(getUserGradeChoice(nextUser));
+    setSelectedSubjectFilter(nextUser.preferredSubjectId || 'all');
+    setInitialLessonId(null);
     refreshRecentGames();
   }
 
@@ -109,7 +135,12 @@ export default function App() {
       const res = await apiFetch<{ user: UserProfile }>('/api/auth/logout', { method: 'POST' });
       setSessionToken(null);
       setAuthenticated(false);
-      if (res?.user) setUser(res.user);
+      if (res?.user) {
+        setUser(res.user);
+        setSelectedGradeFilter(getUserGradeChoice(res.user));
+      }
+      setSelectedSubjectFilter('all');
+      setInitialLessonId(null);
       refreshRecentGames();
     } catch {
       setSessionToken(null);
@@ -144,7 +175,7 @@ export default function App() {
   }
 
   return (
-    <div className="min-h-screen bg-slate-50 flex flex-col">
+    <div className="min-h-screen bg-gradient-to-b from-sky-50/75 via-slate-50 to-emerald-50/40 flex flex-col">
       <Navbar
         activeSection={activeSection}
         user={user}
@@ -157,66 +188,76 @@ export default function App() {
         onLogout={handleLogout}
       />
 
-      <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 py-8">
-        {activeSection === 'home' && (
-          <HomeDashboard
-            user={user}
-            lessons={lessons}
-            questions={questions}
-            onNavigate={setActiveSection}
-            onUserUpdated={setUser}
-            onCurriculumUpdated={handleCurriculumUpdated}
-            onOpenLesson={handleOpenLesson}
-            onStartStudy={handleStartStudy}
-            onStartPlay={handleStartPlay}
-          />
-        )}
+      <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 py-6 sm:py-8">
+        <AnimatePresence mode="wait">
+          <motion.div
+            key={activeSection}
+            initial={{ opacity: 0, y: 8 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: -6 }}
+            transition={{ duration: 0.18 }}
+          >
+            {activeSection === 'home' && (
+              <HomeDashboard
+                user={user}
+                lessons={lessons}
+                questions={questions}
+                onNavigate={setActiveSection}
+                onUserUpdated={handleUserUpdated}
+                onCurriculumUpdated={handleCurriculumUpdated}
+                onOpenLesson={handleOpenLesson}
+                onStartStudy={handleStartStudy}
+                onStartPlay={handleStartPlay}
+              />
+            )}
 
-        {activeSection === 'lessons' && (
-          <LessonsView
-            user={user}
-            lessons={lessons}
-            assignments={assignments}
-            allQuestions={questions}
-            initialLessonId={initialLessonId}
-            initialGradeFilter={selectedGradeFilter}
-            initialSubjectFilter={selectedSubjectFilter}
-            onUserUpdated={setUser}
-            onCurriculumUpdated={handleCurriculumUpdated}
-            onLaunchGameFromLesson={(grade, subject) => handleStartPlay(grade, subject)}
-          />
-        )}
+            {activeSection === 'lessons' && (
+              <LessonsView
+                user={user}
+                lessons={lessons}
+                assignments={assignments}
+                allQuestions={questions}
+                initialLessonId={initialLessonId}
+                initialGradeFilter={selectedGradeFilter}
+                initialSubjectFilter={selectedSubjectFilter}
+                onUserUpdated={handleUserUpdated}
+                onCurriculumUpdated={handleCurriculumUpdated}
+                onLaunchGameFromLesson={(grade, subject) => handleStartPlay(grade, subject)}
+              />
+            )}
 
-        {activeSection === 'learned' && (
-          <LearnedLogView
-            user={user}
-            allLessons={lessons}
-            onOpenLessons={() => {
-              setInitialLessonId(null);
-              setActiveSection('lessons');
-            }}
-            onOpenLessonDetail={(lessonId) => {
-              setInitialLessonId(lessonId);
-              setActiveSection('lessons');
-            }}
-          />
-        )}
+            {activeSection === 'learned' && (
+              <LearnedLogView
+                user={user}
+                allLessons={lessons}
+                onOpenLessons={() => {
+                  setInitialLessonId(null);
+                  setActiveSection('lessons');
+                }}
+                onOpenLessonDetail={(lessonId) => {
+                  setInitialLessonId(lessonId);
+                  setActiveSection('lessons');
+                }}
+              />
+            )}
 
-        {activeSection === 'games' && (
-          <GamesView
-            user={user}
-            lessons={lessons}
-            questions={questions}
-            recentGames={recentGames}
-            initialGradeFilter={selectedGradeFilter}
-            initialSubjectFilter={selectedSubjectFilter}
-            onUserUpdated={setUser}
-            onCurriculumUpdated={handleCurriculumUpdated}
-            onRefreshRecentGames={refreshRecentGames}
-          />
-        )}
+            {activeSection === 'games' && (
+              <GamesView
+                user={user}
+                lessons={lessons}
+                questions={questions}
+                recentGames={recentGames}
+                initialGradeFilter={selectedGradeFilter}
+                initialSubjectFilter={selectedSubjectFilter}
+                onUserUpdated={handleUserUpdated}
+                onCurriculumUpdated={handleCurriculumUpdated}
+                onRefreshRecentGames={refreshRecentGames}
+              />
+            )}
 
-        {activeSection === 'ai-tutor' && <AiTutorView user={user} />}
+            {activeSection === 'ai-tutor' && <AiTutorView user={user} />}
+          </motion.div>
+        </AnimatePresence>
       </main>
 
       <footer className="border-t border-slate-200 bg-white px-6 py-5 no-print">

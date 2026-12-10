@@ -1,6 +1,8 @@
 import { useState } from 'react';
+import { AnimatePresence, motion } from 'motion/react';
 import { ChevronDown, LogIn, LogOut, Menu, UserPlus, X } from 'lucide-react';
 import type { AppSection, UserProfile } from '../types.ts';
+import { soundFx } from '../utils/sound.ts';
 import { AvatarBadge } from './AvatarBadge.tsx';
 
 interface NavbarProps {
@@ -36,7 +38,10 @@ export function Navbar({
       <div className="max-w-7xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-6">
         <button
           type="button"
-          onClick={() => onNavigate('home')}
+          onClick={() => {
+            soundFx.click();
+            onNavigate('home');
+          }}
           className="font-display text-lg font-bold tracking-tight text-teal-800 whitespace-nowrap shrink-0 text-left"
         >
           EDUVERSE AI
@@ -49,7 +54,10 @@ export function Navbar({
               <button
                 key={item.id}
                 type="button"
-                onClick={() => onNavigate(item.id)}
+                onClick={() => {
+                  soundFx.click();
+                  onNavigate(item.id);
+                }}
                 className={`text-sm font-medium transition-colors whitespace-nowrap shrink-0 pb-0.5 border-b-2 ${
                   isActive
                     ? 'text-teal-800 border-teal-700'
@@ -135,8 +143,11 @@ export function Navbar({
 
           <button
             type="button"
-            onClick={() => setMobileOpen((prev) => !prev)}
-            className="md:hidden p-2 rounded-lg text-slate-700 hover:bg-slate-100"
+            onClick={() => {
+              soundFx.click();
+              setMobileOpen((prev) => !prev);
+            }}
+            className="md:hidden min-h-[44px] min-w-[44px] flex items-center justify-center rounded-lg text-slate-700 hover:bg-slate-100"
             aria-label="Mở menu điều hướng"
           >
             {mobileOpen ? <X className="w-5 h-5" /> : <Menu className="w-5 h-5" />}
@@ -144,25 +155,34 @@ export function Navbar({
         </div>
       </div>
 
-      {mobileOpen && (
-        <div className="md:hidden border-t border-slate-200 bg-white px-4 py-3 space-y-1">
-          {NAV_ITEMS.map((item) => (
-            <button
-              key={item.id}
-              type="button"
-              onClick={() => {
-                onNavigate(item.id);
-                setMobileOpen(false);
-              }}
-              className={`block w-full text-left px-3 py-2.5 rounded-lg text-sm font-medium ${
-                activeSection === item.id ? 'bg-teal-50 text-teal-800' : 'text-slate-700 hover:bg-slate-50'
-              }`}
-            >
-              {item.label}
-            </button>
-          ))}
-        </div>
-      )}
+      <AnimatePresence>
+        {mobileOpen && (
+          <motion.div
+            initial={{ opacity: 0, y: -6 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: -6 }}
+            transition={{ duration: 0.16 }}
+            className="md:hidden border-t border-slate-200 bg-white px-4 py-3 space-y-1 shadow-sm"
+          >
+            {NAV_ITEMS.map((item) => (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => {
+                  soundFx.click();
+                  onNavigate(item.id);
+                  setMobileOpen(false);
+                }}
+                className={`min-h-[44px] block w-full text-left px-3.5 py-2.5 rounded-xl text-sm font-medium ${
+                  activeSection === item.id ? 'bg-teal-50 text-teal-800 font-semibold' : 'text-slate-700 hover:bg-slate-50'
+                }`}
+              >
+                {item.label}
+              </button>
+            ))}
+          </motion.div>
+        )}
+      </AnimatePresence>
     </header>
   );
 }

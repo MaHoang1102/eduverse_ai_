@@ -143,7 +143,7 @@ export function LearnedLogView({ user, allLessons, onOpenLessons, onOpenLessonDe
             onClick={onOpenLessons}
             className="inline-flex items-center gap-1.5 text-xs font-semibold text-teal-800 hover:underline no-print"
           >
-            Khám phá thêm bài học Lớp 1 – 12
+            Khám phá thêm bài học {user.gradeLabel}
             <ArrowRight className="w-3.5 h-3.5" />
           </button>
         </div>
@@ -151,15 +151,14 @@ export function LearnedLogView({ user, allLessons, onOpenLessons, onOpenLessonDe
         {completedLessons.length === 0 ? (
           <div className="p-6 rounded-xl bg-slate-50 border border-slate-200 text-center space-y-3">
             <p className="text-sm text-slate-600">
-              Bạn chưa hoàn thành bài học nào trong phiên này. Hãy chọn một bài học từ Lớp 1 đến Lớp 12 để ghi nhận kiến
-              thức đầu tiên!
+              Bạn chưa hoàn thành bài học nào trong phiên này. Hãy chọn một bài học thuộc chương trình {user.gradeLabel} để ghi nhận kiến thức đầu tiên!
             </p>
             <button
               type="button"
               onClick={onOpenLessons}
-              className="px-4 py-2 rounded-lg bg-teal-700 text-white text-xs font-semibold"
+              className="min-h-[44px] px-4 py-2 rounded-xl bg-teal-700 text-white text-xs font-semibold"
             >
-              Mở Kho bài học Lớp 1 – 12
+              Mở Kho bài học {user.gradeLabel}
             </button>
           </div>
         ) : (

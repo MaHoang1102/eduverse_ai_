@@ -1,4 +1,4 @@
-import type { EducationLevel, GameDefinition, SubjectId } from '../types.ts';
+import type { EducationLevel, GameDefinition, GradeChoice, SubjectId, UserProfile } from '../types.ts';
 
 export const EDUCATION_LEVELS: Array<{ id: EducationLevel; label: string; ageRange: string }> = [
   { id: 'mam_non', label: 'Mầm non', ageRange: '3 – 5 tuổi' },
@@ -30,6 +30,32 @@ export function getSubjectLabel(id: string): string {
 
 export function getLevelLabel(id: string): string {
   return EDUCATION_LEVELS.find((l) => l.id === id)?.label || id;
+}
+
+export function getUserGradeChoice(user?: Pick<UserProfile, 'level' | 'gradeNumber'> | null): GradeChoice {
+  if (!user) return 6;
+  if (user.level === 'mam_non') return 'mam_non';
+  if (user.level === 'gdtx') return 'gdtx';
+  if (typeof user.gradeNumber === 'number' && user.gradeNumber >= 1 && user.gradeNumber <= 12) {
+    return user.gradeNumber;
+  }
+  return 6;
+}
+
+export function formatGradeTitle(grade: GradeChoice): string {
+  if (grade === 'mam_non') return 'Mầm non';
+  if (grade === 'gdtx') return 'GDTX';
+  if (typeof grade === 'number') return `Lớp ${grade}`;
+  return 'Tất cả lớp';
+}
+
+export function matchesGradeChoice(
+  item: { level: EducationLevel; gradeNumber?: number },
+  grade: GradeChoice
+): boolean {
+  if (grade === 'all') return true;
+  if (grade === 'mam_non' || grade === 'gdtx') return item.level === grade;
+  return item.gradeNumber === grade;
 }
 
 export const AVATARS = [
@@ -158,12 +184,67 @@ export const GAMES: GameDefinition[] = [
     xpNote: '+100 XP khi tạo đủ 1 đường Bingo',
   },
   {
+    id: 'fill-blanks',
+    title: 'Điền từ còn thiếu',
+    category: 'Điền từ',
+    description: 'Hoàn thiện câu văn, công thức toán học và thuật ngữ khoa học còn khuyết.',
+    howToPlay: 'Mức Dễ và Trung bình chọn thẻ từ trong kho từ gợi ý; mức Khó gõ trực tiếp từ hoặc công thức chuẩn xác.',
+    xpNote: '+18 XP mỗi câu đúng · +100 XP hoàn thành',
+  },
+  {
+    id: 'sequence-order',
+    title: 'Sắp xếp thứ tự chuẩn',
+    category: 'Sắp xếp',
+    description: 'Xếp dãy số, dòng thời gian lịch sử, quy trình khoa học và câu tiếng Anh đúng thứ tự.',
+    howToPlay: 'Chạm các thẻ để đưa vào hàng theo thứ tự đúng từ 1 đến hết, dùng mũi tên để tinh chỉnh vị trí trước khi kiểm tra.',
+    xpNote: '+22 XP mỗi thử thách · +100 XP hoàn thành',
+  },
+  {
     id: 'creative-studio',
     title: 'Sáng tạo không giới hạn',
     category: 'Sáng tạo',
     description: 'Vẽ sơ đồ tư duy, minh họa khoa học và viết ý tưởng để AI Gia sư nhận xét.',
     howToPlay: 'Chọn đề tài sáng tạo, vẽ trên bảng vẽ kỹ thuật số và viết lời thuyết minh của em.',
     xpNote: '+100 XP khi hoàn thành tác phẩm',
+  },
+];
+
+export const GAME_FORMAT_GROUPS: Array<{ id: string; label: string; gameIds: string[] }> = [
+  { id: 'all', label: 'Tất cả (17)', gameIds: GAMES.map((g) => g.id) },
+  {
+    id: 'multiple_choice',
+    label: 'Trắc nghiệm nhiều đáp án',
+    gameIds: ['arena-duel', 'millionaire', 'obstacle-run', 'save-planet', 'treasure-hunt', 'knowledge-race'],
+  },
+  {
+    id: 'fill_blank',
+    label: 'Điền từ còn thiếu',
+    gameIds: ['fill-blanks', 'secret-crossword'],
+  },
+  {
+    id: 'matching',
+    label: 'Nối câu hỏi & đáp án',
+    gameIds: ['smart-match'],
+  },
+  {
+    id: 'puzzle',
+    label: 'Giải đố kiến thức',
+    gameIds: ['secret-crossword', 'knowledge-detective', 'learning-bingo', 'lucky-wheel'],
+  },
+  {
+    id: 'ordering',
+    label: 'Sắp xếp câu trả lời đúng',
+    gameIds: ['sequence-order'],
+  },
+  {
+    id: 'speed',
+    label: 'Thử thách trả lời nhanh',
+    gameIds: ['challenge-60s', 'knowledge-race'],
+  },
+  {
+    id: 'creative',
+    label: 'Khám phá & Sáng tạo',
+    gameIds: ['knowledge-city', 'junior-scientist', 'creative-studio'],
   },
 ];
 
@@ -182,6 +263,8 @@ export const SCENE_IMAGES = {
   treasureIsland: '/src/assets/images/game_treasure_island_1796458440422.jpg',
   knowledgeRace: '/src/assets/images/game_knowledge_race_1796458443581.jpg',
   detectiveMystery: '/src/assets/images/game_detective_mystery_1796458441578.jpg',
+  fillBlanks: '/src/assets/images/game_fill_blanks_1796909982049.jpg',
+  sequenceOrder: '/src/assets/images/game_sequence_order_1796909984568.jpg',
 };
 
 export const GAME_IMAGES: Record<string, string> = {
@@ -199,6 +282,8 @@ export const GAME_IMAGES: Record<string, string> = {
   'junior-scientist': SCENE_IMAGES.scienceLab,
   'knowledge-detective': SCENE_IMAGES.detectiveMystery,
   'learning-bingo': '/src/assets/images/lesson_fractions_lab_1796445419125.jpg',
+  'fill-blanks': SCENE_IMAGES.fillBlanks,
+  'sequence-order': SCENE_IMAGES.sequenceOrder,
   'creative-studio': SCENE_IMAGES.historyGeography,
 };
 

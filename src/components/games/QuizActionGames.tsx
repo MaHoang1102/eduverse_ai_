@@ -15,6 +15,7 @@ import {
 } from 'lucide-react';
 import { GAME_IMAGES, SCENE_IMAGES } from '../../constants/catalog.ts';
 import type { Question } from '../../types.ts';
+import { selectDiverseQuestions } from '../../utils/questionPool.ts';
 import { soundFx } from '../../utils/sound.ts';
 
 export interface GameFinishPayload {
@@ -62,16 +63,20 @@ const OBSTACLE_STAGES = [
 ];
 
 export function QuizActionGames({ gameId, difficulty, questions, onFinish }: QuizActionGamesProps) {
+  const initialTime = difficulty === 'easy' ? 75 : difficulty === 'hard' ? 45 : 60;
+
   const deck = useMemo(() => {
-    const preferred = questions.filter((q) => q.difficulty === difficulty);
-    const pool =
-      preferred.length >= 6 ? preferred : [...preferred, ...questions.filter((q) => q.difficulty !== difficulty)];
-    const count = gameId === 'millionaire' ? 10 : gameId === 'challenge-60s' ? Math.min(12, Math.max(8, pool.length)) : 6;
-    const out: Question[] = [];
-    for (let i = 0; i < count; i += 1) {
-      out.push(pool[i % pool.length]);
-    }
-    return out;
+    const standardCount = difficulty === 'easy' ? 5 : difficulty === 'hard' ? 8 : 6;
+    const count =
+      gameId === 'millionaire'
+        ? 10
+        : gameId === 'challenge-60s'
+          ? Math.min(18, Math.max(10, questions.length))
+          : standardCount;
+    return selectDiverseQuestions(questions, count, {
+      preferredDifficulty: difficulty,
+      recordHistory: true,
+    });
   }, [questions, difficulty, gameId]);
 
   const [idx, setIdx] = useState(0);
@@ -80,13 +85,13 @@ export function QuizActionGames({ gameId, difficulty, questions, onFinish }: Qui
   const [correctCount, setCorrectCount] = useState(0);
   const [streak, setStreak] = useState(0);
   const [aiScore, setAiScore] = useState(0);
-  const [hearts, setHearts] = useState(3);
+  const [hearts, setHearts] = useState(difficulty === 'hard' ? 2 : 3);
   const [playerDist, setPlayerDist] = useState(0);
   const [cometDist, setCometDist] = useState(10);
   const [flashDist, setFlashDist] = useState(5);
   const [shieldPct, setShieldPct] = useState(100);
   const [digits, setDigits] = useState<string[]>(['?', '?', '?', '?', '?']);
-  const [timeLeft, setTimeLeft] = useState(60);
+  const [timeLeft, setTimeLeft] = useState(initialTime);
   const [eliminated, setEliminated] = useState<number[]>([]);
   const [used5050, setUsed5050] = useState(false);
   const [usedOwl, setUsedOwl] = useState(false);
@@ -110,15 +115,18 @@ export function QuizActionGames({ gameId, difficulty, questions, onFinish }: Qui
         score,
         correctCount,
         totalCount: Math.max(1, idx),
-        summaryText: `Hết 60 giây! Em đã trả lời đúng ${correctCount} câu với tổng ${score} điểm.`,
+        summaryText: `Hết ${initialTime} giây! Em đã trả lời đúng ${correctCount} câu với tổng ${score} điểm.`,
       });
       return;
+    }
+    if (timeLeft <= 5) {
+      soundFx.tickUrgent();
     }
     const timer = window.setInterval(() => {
       setTimeLeft((prev) => prev - 1);
     }, 1000);
     return () => window.clearInterval(timer);
-  }, [gameId, timeLeft, score, correctCount, idx, onFinish]);
+  }, [gameId, timeLeft, initialTime, score, correctCount, idx, onFinish]);
 
   function triggerFx(type: 'hit' | 'miss' | 'laser' | 'jump' | 'chest', label: string) {
     setFxBurst({ id: Date.now(), type, label });
@@ -361,7 +369,7 @@ export function QuizActionGames({ gameId, difficulty, questions, onFinish }: Qui
                       stroke={timeLeft <= 10 ? '#F43F5E' : '#FBBF24'}
                       strokeWidth="4"
                       strokeDasharray="94.2"
-                      strokeDashoffset={94.2 - (94.2 * timeLeft) / 60}
+                      strokeDashoffset={94.2 - (94.2 * timeLeft) / initialTime}
                       className="transition-all duration-300"
                     />
                   </svg>
@@ -874,7 +882,7 @@ export function QuizActionGames({ gameId, difficulty, questions, onFinish }: Qui
                 whileHover={!answered ? { scale: 1.015 } : undefined}
                 whileTap={!answered ? { scale: 0.985 } : undefined}
                 onClick={() => handleAnswer(optIdx)}
-                className={`text-left px-4 py-3.5 rounded-xl border-2 text-sm transition-colors flex items-center gap-3 ${cls}`}
+                className={`min-h-[48px] text-left px-4 py-3.5 rounded-xl border-2 text-sm transition-colors flex items-center gap-3 ${cls}`}
               >
                 <span
                   className={`w-7 h-7 rounded-lg flex items-center justify-center font-mono text-xs font-bold shrink-0 ${

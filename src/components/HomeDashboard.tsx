@@ -1,8 +1,9 @@
 import { useState } from 'react';
 import { Award, BookOpen, Flame, Gamepad2, Sparkles } from 'lucide-react';
-import { AVATARS, SCENE_IMAGES, getLevelLabel, getSubjectLabel } from '../constants/catalog.ts';
+import { AVATARS, SCENE_IMAGES, getLevelLabel, getSubjectLabel, getUserGradeChoice, matchesGradeChoice } from '../constants/catalog.ts';
 import type { AppSection, GradeChoice, Lesson, Question, UserProfile } from '../types.ts';
 import { apiFetch } from '../utils/api.ts';
+import { soundFx } from '../utils/sound.ts';
 import { AvatarBadge } from './AvatarBadge.tsx';
 import { ClassKnowledgeSelector } from './ClassKnowledgeSelector.tsx';
 
@@ -33,22 +34,19 @@ export function HomeDashboard({
 
   const safeLessons = Array.isArray(lessons) ? lessons : [];
   const completedIds = Array.isArray(user?.completedLessonIds) ? user.completedLessonIds : [];
-  const matchesUserGrade = (l: Lesson) =>
-    user?.level === 'mam_non' || user?.level === 'gdtx'
-      ? l.level === user.level
-      : l.gradeNumber === (user?.gradeNumber || 6);
+  const userGrade = getUserGradeChoice(user);
   const nextLesson =
     safeLessons.find(
       (l) =>
-        matchesUserGrade(l) &&
+        matchesGradeChoice(l, userGrade) &&
         l.subjectId === (user?.preferredSubjectId || 'toan') &&
         !completedIds.includes(l.id)
     ) ||
-    safeLessons.find((l) => matchesUserGrade(l) && !completedIds.includes(l.id)) ||
-    safeLessons.find((l) => !completedIds.includes(l.id)) ||
-    safeLessons[0];
+    safeLessons.find((l) => matchesGradeChoice(l, userGrade) && !completedIds.includes(l.id)) ||
+    safeLessons.find((l) => matchesGradeChoice(l, userGrade));
 
   async function selectAvatar(avatarId: string) {
+    soundFx.click();
     setUpdatingAvatar(true);
     try {
       const res = await apiFetch<{ user: UserProfile }>('/api/profile', {
@@ -137,15 +135,7 @@ export function HomeDashboard({
                 <div className="font-display text-base font-bold leading-snug">{nextLesson.title}</div>
                 <button
                   type="button"
-                  onClick={() =>
-                    onOpenLesson(
-                      nextLesson.id,
-                      nextLesson.level === 'mam_non' || nextLesson.level === 'gdtx'
-                        ? nextLesson.level
-                        : nextLesson.gradeNumber || 'all',
-                      nextLesson.subjectId
-                    )
-                  }
+                  onClick={() => onOpenLesson(nextLesson.id, userGrade, nextLesson.subjectId)}
                   className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-teal-500 hover:bg-teal-400 text-slate-950 text-xs font-bold w-fit"
                 >
                   <BookOpen className="w-3.5 h-3.5" />
@@ -171,28 +161,34 @@ export function HomeDashboard({
       <div className="grid grid-cols-1 md:grid-cols-3 gap-5">
         <button
           type="button"
-          onClick={() => onNavigate('games')}
-          className="text-left bg-white border border-slate-200 hover:border-teal-500 rounded-2xl overflow-hidden transition-colors flex items-center gap-4 p-4"
+          onClick={() => {
+            soundFx.click();
+            onNavigate('games');
+          }}
+          className="text-left bg-white border border-slate-200 hover:border-teal-500 hover:shadow-sm hover:-translate-y-0.5 rounded-2xl overflow-hidden transition-all flex items-center gap-4 p-4 min-h-[92px]"
         >
           <img
             src={SCENE_IMAGES.gameArena}
-            alt="15 Trò chơi Trí tuệ"
+            alt="17 Trò chơi Trí tuệ"
             referrerPolicy="no-referrer"
             className="w-20 h-20 rounded-xl object-cover shrink-0"
           />
           <div>
             <div className="flex items-center gap-1.5 font-display font-bold text-slate-900">
               <Gamepad2 className="w-4 h-4 text-teal-700" />
-              15 Trò chơi Trí tuệ
+              17 Trò chơi Trí tuệ
             </div>
-            <p className="text-xs text-slate-600 mt-1">Đấu trường, Đường đua, Phòng Lab & Thành phố Tri thức.</p>
+            <p className="text-xs text-slate-600 mt-1">Trắc nghiệm, Điền từ, Sắp xếp, Ghép đôi & Phòng Lab.</p>
           </div>
         </button>
 
         <button
           type="button"
-          onClick={() => onNavigate('ai-tutor')}
-          className="text-left bg-white border border-slate-200 hover:border-teal-500 rounded-2xl overflow-hidden transition-colors flex items-center gap-4 p-4"
+          onClick={() => {
+            soundFx.click();
+            onNavigate('ai-tutor');
+          }}
+          className="text-left bg-white border border-slate-200 hover:border-teal-500 hover:shadow-sm hover:-translate-y-0.5 rounded-2xl overflow-hidden transition-all flex items-center gap-4 p-4 min-h-[92px]"
         >
           <img
             src={SCENE_IMAGES.owlMascot}
@@ -211,8 +207,11 @@ export function HomeDashboard({
 
         <button
           type="button"
-          onClick={() => onNavigate('learned')}
-          className="text-left bg-white border border-slate-200 hover:border-teal-500 rounded-2xl overflow-hidden transition-colors flex items-center gap-4 p-4"
+          onClick={() => {
+            soundFx.click();
+            onNavigate('learned');
+          }}
+          className="text-left bg-white border border-slate-200 hover:border-teal-500 hover:shadow-sm hover:-translate-y-0.5 rounded-2xl overflow-hidden transition-all flex items-center gap-4 p-4 min-h-[92px]"
         >
           <img
             src={SCENE_IMAGES.knowledgeCity}
