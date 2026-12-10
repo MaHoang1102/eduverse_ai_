@@ -1,5 +1,6 @@
 import "dotenv/config";
-import express from "express";
+import crypto from "crypto";
+import express, { type Request } from "express";
 import fs from "fs";
 import path from "path";
 import { fileURLToPath } from "url";
@@ -43,13 +44,62 @@ function getAiClient(): GoogleGenAI {
   });
 }
 
-// In-memory state initialized from curriculum seeds (Lớp 6A)
-let currentUser: UserProfile = structuredClone(INITIAL_USER);
+interface StoredAccount {
+  id: string;
+  username: string;
+  salt: string;
+  passwordHash: string;
+  profile: UserProfile;
+}
+
+function hashPassword(password: string, salt: string): string {
+  return crypto.scryptSync(password, salt, 64).toString("hex");
+}
+
+function verifyPassword(password: string, salt: string, expectedHash: string): boolean {
+  const actual = Buffer.from(hashPassword(password, salt), "hex");
+  const expected = Buffer.from(expectedHash, "hex");
+  if (actual.length !== expected.length) return false;
+  return crypto.timingSafeEqual(actual, expected);
+}
+
+// Guest fallback state & multi-account store
+const guestUser: UserProfile = structuredClone(INITIAL_USER);
+const accountsByUsername = new Map<string, StoredAccount>();
+const sessions = new Map<string, string>(); // token -> lowercase username
+
+// Seed demo student account (minhanh / 123456)
+{
+  const demoSalt = crypto.randomBytes(16).toString("hex");
+  accountsByUsername.set("minhanh", {
+    id: INITIAL_USER.id,
+    username: "minhanh",
+    salt: demoSalt,
+    passwordHash: hashPassword("123456", demoSalt),
+    profile: structuredClone(INITIAL_USER),
+  });
+}
+
 let assignments: Assignment[] = structuredClone(INITIAL_ASSIGNMENTS);
 let recentGames: GameRecord[] = structuredClone(INITIAL_RECENT_GAMES);
 const dynamicLessons: Lesson[] = [];
 const dynamicQuestions: Question[] = [];
 const safetyReports: Array<{ id: string; category: string; detail: string; createdAt: string }> = [];
+
+function getSessionUsername(req: Request): string | null {
+  const token = req.header("x-session-token");
+  if (!token) return null;
+  return sessions.get(token) || null;
+}
+
+function getRequestUser(req: Request): UserProfile {
+  const uname = getSessionUsername(req);
+  if (uname) {
+    const acc = accountsByUsername.get(uname);
+    if (acc) return acc.profile;
+  }
+  return guestUser;
+}
 
 function getAllLessons(): Lesson[] {
   return [...LESSONS, ...dynamicLessons];
@@ -63,14 +113,20 @@ function recalculateLevel(xp: number): number {
   return Math.max(1, Math.floor(xp / 100) + 1);
 }
 
-function updateSubjectStat(subjectId: string, correct: number, total: number, xpEarned: number): void {
-  const prev = currentUser.subjectStats[subjectId] || {
+function updateSubjectStat(
+  user: UserProfile,
+  subjectId: string,
+  correct: number,
+  total: number,
+  xpEarned: number
+): void {
+  const prev = user.subjectStats[subjectId] || {
     subjectId,
     correct: 0,
     total: 0,
     xpEarned: 0,
   };
-  currentUser.subjectStats[subjectId] = {
+  user.subjectStats[subjectId] = {
     subjectId,
     correct: prev.correct + correct,
     total: prev.total + total,
@@ -78,9 +134,9 @@ function updateSubjectStat(subjectId: string, correct: number, total: number, xp
   };
 }
 
-function ensureBadge(id: string, name: string, description: string): void {
-  if (!currentUser.badges.some((b) => b.id === id)) {
-    currentUser.badges.push({
+function ensureBadge(user: UserProfile, id: string, name: string, description: string): void {
+  if (!user.badges.some((b) => b.id === id)) {
+    user.badges.push({
       id,
       name,
       description,
@@ -93,12 +149,155 @@ async function startServer() {
   const app = express();
   app.use(express.json({ limit: "10mb" }));
 
+  // Auth endpoints
+  app.get("/api/auth/me", (req, res) => {
+    const uname = getSessionUsername(req);
+    const acc = uname ? accountsByUsername.get(uname) : undefined;
+    res.json({
+      authenticated: Boolean(acc),
+      user: acc ? acc.profile : guestUser,
+    });
+  });
+
+  app.post("/api/auth/register", (req, res) => {
+    const {
+      username = "",
+      displayName = "",
+      password = "",
+      gradeChoice = 6,
+      avatarId = "owl",
+    } = req.body as {
+      username?: string;
+      displayName?: string;
+      password?: string;
+      gradeChoice?: number | "mam_non" | "gdtx";
+      avatarId?: string;
+    };
+
+    const cleanUsername = username.trim().toLowerCase();
+    const cleanName = displayName.trim();
+
+    if (!/^[a-z0-9_.-]{3,24}$/.test(cleanUsername)) {
+      res.status(400).json({
+        error: "Tên đăng nhập cần từ 3–24 ký tự (chữ không dấu, số, dấu gạch dưới hoặc dấu chấm).",
+      });
+      return;
+    }
+    if (!cleanName || cleanName.length > 40) {
+      res.status(400).json({ error: "Vui lòng nhập họ tên hiển thị (tối đa 40 ký tự)." });
+      return;
+    }
+    if (password.length < 4) {
+      res.status(400).json({ error: "Mật khẩu cần có ít nhất 4 ký tự." });
+      return;
+    }
+    if (accountsByUsername.has(cleanUsername)) {
+      res.status(409).json({ error: "Tên đăng nhập này đã có người sử dụng. Hãy chọn tên khác nhé!" });
+      return;
+    }
+
+    let level: EducationLevel = "thcs";
+    let gradeNumber = 6;
+    let gradeLabel = "Lớp 6";
+    if (gradeChoice === "mam_non") {
+      level = "mam_non";
+      gradeNumber = 0;
+      gradeLabel = "Mầm non";
+    } else if (gradeChoice === "gdtx") {
+      level = "gdtx";
+      gradeNumber = 0;
+      gradeLabel = "Giáo dục thường xuyên";
+    } else if (typeof gradeChoice === "number" && gradeChoice >= 1 && gradeChoice <= 12) {
+      gradeNumber = gradeChoice;
+      gradeLabel = `Lớp ${gradeChoice}`;
+      level = gradeChoice <= 5 ? "tieu_hoc" : gradeChoice <= 9 ? "thcs" : "thpt";
+    }
+
+    const safeAvatar = ["owl", "fox", "cat", "panda"].includes(avatarId) ? avatarId : "owl";
+    const userId = `u_${Date.now()}_${crypto.randomBytes(3).toString("hex")}`;
+    const newProfile: UserProfile = {
+      ...structuredClone(INITIAL_USER),
+      id: userId,
+      username: cleanUsername,
+      displayName: cleanName,
+      avatarId: safeAvatar,
+      classId: gradeLabel,
+      level,
+      gradeNumber,
+      gradeLabel,
+      preferredSubjectId: "toan",
+      xp: 0,
+      studyLevel: 1,
+      streakDays: 1,
+      bricks: 4,
+      badges: [],
+      completedLessonIds: [],
+      studyMinutesToday: 0,
+      weeklyMinutes: [0, 0, 0, 0, 0, 0, 0],
+      subjectStats: {},
+      cityBuildings: INITIAL_USER.cityBuildings.map((b) => ({ ...b, unlocked: false })),
+    };
+
+    const salt = crypto.randomBytes(16).toString("hex");
+    accountsByUsername.set(cleanUsername, {
+      id: userId,
+      username: cleanUsername,
+      salt,
+      passwordHash: hashPassword(password, salt),
+      profile: newProfile,
+    });
+
+    const token = crypto.randomBytes(24).toString("hex");
+    sessions.set(token, cleanUsername);
+
+    res.status(201).json({
+      token,
+      authenticated: true,
+      user: newProfile,
+    });
+  });
+
+  app.post("/api/auth/login", (req, res) => {
+    const { username = "", password = "" } = req.body as {
+      username?: string;
+      password?: string;
+    };
+    const cleanUsername = username.trim().toLowerCase();
+    const acc = accountsByUsername.get(cleanUsername);
+    if (!acc || !verifyPassword(password, acc.salt, acc.passwordHash)) {
+      res.status(401).json({ error: "Sai tên đăng nhập hoặc mật khẩu." });
+      return;
+    }
+
+    const token = crypto.randomBytes(24).toString("hex");
+    sessions.set(token, cleanUsername);
+
+    res.json({
+      token,
+      authenticated: true,
+      user: acc.profile,
+    });
+  });
+
+  app.post("/api/auth/logout", (req, res) => {
+    const token = req.header("x-session-token");
+    if (token) {
+      sessions.delete(token);
+    }
+    res.json({
+      ok: true,
+      authenticated: false,
+      user: guestUser,
+    });
+  });
+
   // Profile endpoints
-  app.get("/api/profile", (_req, res) => {
-    res.json({ user: currentUser });
+  app.get("/api/profile", (req, res) => {
+    res.json({ user: getRequestUser(req), authenticated: Boolean(getSessionUsername(req)) });
   });
 
   app.patch("/api/profile", (req, res) => {
+    const user = getRequestUser(req);
     const { avatarId, level, gradeNumber, gradeLabel, preferredSubjectId } = req.body as {
       avatarId?: string;
       level?: EducationLevel;
@@ -107,21 +306,21 @@ async function startServer() {
       preferredSubjectId?: SubjectId;
     };
     if (avatarId && ["owl", "fox", "cat", "panda"].includes(avatarId)) {
-      currentUser.avatarId = avatarId;
+      user.avatarId = avatarId;
     }
     if (level && ["mam_non", "tieu_hoc", "thcs", "thpt", "gdtx"].includes(level)) {
-      currentUser.level = level;
+      user.level = level;
     }
     if (typeof gradeNumber === "number" && gradeNumber >= 0 && gradeNumber <= 12) {
-      currentUser.gradeNumber = gradeNumber;
+      user.gradeNumber = gradeNumber;
     }
     if (typeof gradeLabel === "string" && gradeLabel.trim()) {
-      currentUser.gradeLabel = gradeLabel.trim();
+      user.gradeLabel = gradeLabel.trim();
     }
     if (preferredSubjectId) {
-      currentUser.preferredSubjectId = preferredSubjectId;
+      user.preferredSubjectId = preferredSubjectId;
     }
-    res.json({ user: currentUser });
+    res.json({ user });
   });
 
   // Curriculum & assignments
@@ -134,6 +333,7 @@ async function startServer() {
   });
 
   app.post("/api/student/assignments/:id/submit", (req, res) => {
+    const user = getRequestUser(req);
     const { id } = req.params;
     const { score = 0, correctCount = 0, totalCount = 1 } = req.body as {
       score?: number;
@@ -147,10 +347,10 @@ async function startServer() {
       return;
     }
 
-    const existingIndex = assignment.completedBy.findIndex((c) => c.studentId === currentUser.id);
+    const existingIndex = assignment.completedBy.findIndex((c) => c.studentId === user.id);
     const completion = {
-      studentId: currentUser.id,
-      studentName: currentUser.displayName,
+      studentId: user.id,
+      studentName: user.displayName,
       score: Number(score),
       submittedAt: new Date().toISOString(),
     };
@@ -161,16 +361,17 @@ async function startServer() {
     }
 
     const xpEarned = Math.max(20, Number(correctCount) * 20 + (Number(score) >= 80 ? 30 : 10));
-    currentUser.xp += xpEarned;
-    currentUser.bricks += 1;
-    currentUser.studyLevel = recalculateLevel(currentUser.xp);
-    updateSubjectStat(assignment.subjectId, Number(correctCount), Number(totalCount), xpEarned);
+    user.xp += xpEarned;
+    user.bricks += 1;
+    user.studyLevel = recalculateLevel(user.xp);
+    updateSubjectStat(user, assignment.subjectId, Number(correctCount), Number(totalCount), xpEarned);
 
-    res.json({ user: currentUser, xpEarned });
+    res.json({ user, xpEarned });
   });
 
   // Lesson completion
   app.post("/api/lessons/:id/complete", (req, res) => {
+    const user = getRequestUser(req);
     const { id } = req.params;
     const { correctCount = 0, totalCount = 1 } = req.body as {
       correctCount?: number;
@@ -183,42 +384,44 @@ async function startServer() {
       return;
     }
 
-    const alreadyDone = currentUser.completedLessonIds.includes(id);
+    const alreadyDone = user.completedLessonIds.includes(id);
     if (!alreadyDone) {
-      currentUser.completedLessonIds.push(id);
+      user.completedLessonIds.push(id);
     }
 
     const xpEarned = alreadyDone ? Math.max(15, Number(correctCount) * 10) : lesson.xpReward;
     const bricksEarned = alreadyDone ? 1 : 2;
 
-    currentUser.xp += xpEarned;
-    currentUser.bricks += bricksEarned;
-    currentUser.studyLevel = recalculateLevel(currentUser.xp);
-    currentUser.studyMinutesToday += lesson.durationMinutes;
-    if (currentUser.weeklyMinutes.length > 0) {
-      currentUser.weeklyMinutes[currentUser.weeklyMinutes.length - 1] += lesson.durationMinutes;
+    user.xp += xpEarned;
+    user.bricks += bricksEarned;
+    user.studyLevel = recalculateLevel(user.xp);
+    user.studyMinutesToday += lesson.durationMinutes;
+    if (user.weeklyMinutes.length > 0) {
+      user.weeklyMinutes[user.weeklyMinutes.length - 1] += lesson.durationMinutes;
     }
-    updateSubjectStat(lesson.subjectId, Number(correctCount), Number(totalCount), xpEarned);
+    updateSubjectStat(user, lesson.subjectId, Number(correctCount), Number(totalCount), xpEarned);
 
-    if (currentUser.completedLessonIds.length >= 3) {
+    if (user.completedLessonIds.length >= 3) {
       ensureBadge(
+        user,
         "badge_explorer_3",
         "Nhà Thám Hiểm Chăm Chỉ",
         "Hoàn thành từ 3 bài học tương tác trở lên trên EDUVERSE AI"
       );
     }
 
-    res.json({ user: currentUser, xpEarned, bricksEarned });
+    res.json({ user, xpEarned, bricksEarned });
   });
 
   // Learning summary
-  app.get("/api/learning-summary", (_req, res) => {
-    const completedLessons = getAllLessons().filter((l) => currentUser.completedLessonIds.includes(l.id));
-    const userGames = recentGames.filter((g) => g.userId === currentUser.id);
+  app.get("/api/learning-summary", (req, res) => {
+    const user = getRequestUser(req);
+    const completedLessons = getAllLessons().filter((l) => user.completedLessonIds.includes(l.id));
+    const userGames = recentGames.filter((g) => g.userId === user.id);
     const submittedAssignments: SubmittedAssignmentSummary[] = [];
 
     for (const a of assignments) {
-      const sub = a.completedBy.find((c) => c.studentId === currentUser.id);
+      const sub = a.completedBy.find((c) => c.studentId === user.id);
       if (sub) {
         submittedAssignments.push({
           id: a.id,
@@ -243,6 +446,7 @@ async function startServer() {
   });
 
   app.post("/api/games/complete", (req, res) => {
+    const user = getRequestUser(req);
     const {
       gameId,
       gameTitle,
@@ -267,8 +471,8 @@ async function startServer() {
 
     const record: GameRecord = {
       id: `gs_${Date.now()}`,
-      userId: currentUser.id,
-      displayName: currentUser.displayName,
+      userId: user.id,
+      displayName: user.displayName,
       gameId: gameId || "arena-duel",
       gameTitle: gameTitle || "Trò chơi tri thức",
       difficulty,
@@ -280,51 +484,53 @@ async function startServer() {
     };
 
     recentGames = [record, ...recentGames].slice(0, 25);
-    currentUser.xp += xpEarned;
-    currentUser.bricks += bricksEarned;
-    currentUser.studyLevel = recalculateLevel(currentUser.xp);
-    currentUser.studyMinutesToday += 5;
-    if (currentUser.weeklyMinutes.length > 0) {
-      currentUser.weeklyMinutes[currentUser.weeklyMinutes.length - 1] += 5;
+    user.xp += xpEarned;
+    user.bricks += bricksEarned;
+    user.studyLevel = recalculateLevel(user.xp);
+    user.studyMinutesToday += 5;
+    if (user.weeklyMinutes.length > 0) {
+      user.weeklyMinutes[user.weeklyMinutes.length - 1] += 5;
     }
 
-    if (recentGames.length >= 3) {
+    if (recentGames.filter((g) => g.userId === user.id).length >= 3) {
       ensureBadge(
+        user,
         "badge_gamer",
         "Chiến Binh Đấu Trường",
         "Hoàn thành nhiều thử thách trò chơi giáo dục trên EDUVERSE AI"
       );
     }
 
-    res.json({ user: currentUser, xpEarned, bricksEarned, game: record });
+    res.json({ user, xpEarned, bricksEarned, game: record });
   });
 
   // Knowledge city unlock
   app.post("/api/city/unlock", (req, res) => {
+    const user = getRequestUser(req);
     const { buildingId } = req.body as { buildingId?: string };
-    const building = currentUser.cityBuildings.find((b) => b.id === buildingId);
+    const building = user.cityBuildings.find((b) => b.id === buildingId);
     if (!building) {
       res.status(404).json({ error: "Không tìm thấy công trình." });
       return;
     }
     if (building.unlocked) {
-      res.json({ user: currentUser, message: `Công trình ${building.name} đã được mở khóa.` });
+      res.json({ user, message: `Công trình ${building.name} đã được mở khóa.` });
       return;
     }
-    if (currentUser.bricks < building.costBricks) {
+    if (user.bricks < building.costBricks) {
       res.status(400).json({
-        error: `Cần ${building.costBricks} Gạch Tri Thức để xây ${building.name} (hiện có ${currentUser.bricks} gạch).`,
+        error: `Cần ${building.costBricks} Gạch Tri Thức để xây ${building.name} (hiện có ${user.bricks} gạch).`,
       });
       return;
     }
 
-    currentUser.bricks -= building.costBricks;
+    user.bricks -= building.costBricks;
     building.unlocked = true;
-    currentUser.xp += 50;
-    currentUser.studyLevel = recalculateLevel(currentUser.xp);
+    user.xp += 50;
+    user.studyLevel = recalculateLevel(user.xp);
 
     res.json({
-      user: currentUser,
+      user,
       message: `Đã xây dựng thành công "${building.name}" (+50 XP)!`,
     });
   });
@@ -332,9 +538,10 @@ async function startServer() {
   // AI Tutor endpoint
   app.post("/api/ai/tutor", async (req, res) => {
     try {
+      const user = getRequestUser(req);
       const {
         question = "",
-        level = currentUser.level,
+        level = user.level,
         subject = "Toán học",
         mode = "hint",
         history = [],
@@ -368,7 +575,7 @@ async function startServer() {
 
       const systemInstruction = [
         `Bạn là Cú Trí Tuệ — AI Gia sư thân thiện, kiên nhẫn của nền tảng EDUVERSE AI.`,
-        `Học sinh hiện tại: ${currentUser.displayName} (${currentUser.gradeLabel}, cấp ${levelLabels[level] || level}).`,
+        `Học sinh hiện tại: ${user.displayName} (${user.gradeLabel}, cấp ${levelLabels[level] || level}).`,
         `Môn học đang hỏi: ${subject}.`,
         `Phương pháp sư phạm: ${modeInstructions[mode] || modeInstructions.hint}`,
         `Luôn trả lời bằng tiếng Việt trong sáng, an toàn lứa tuổi, súc tích (khoảng 3–6 câu hoặc gạch đầu dòng ngắn gọn).`,
@@ -422,10 +629,11 @@ async function startServer() {
   // AI Generate Practice endpoint
   app.post("/api/ai/generate-practice", async (req, res) => {
     try {
+      const user = getRequestUser(req);
       const {
         topic = "Phân số",
         subjectLabel = "Toán học",
-        level = currentUser.level,
+        level = user.level,
         difficulty = "medium",
         count = 4,
       } = req.body as {
@@ -437,7 +645,7 @@ async function startServer() {
       };
 
       const ai = getAiClient();
-      const prompt = `Tạo ${Math.min(6, Math.max(2, Number(count)))} câu hỏi trắc nghiệm khách quan (4 đáp án A/B/C/D) bằng tiếng Việt cho học sinh cấp "${level}" (${currentUser.gradeLabel}), môn "${subjectLabel}", chủ đề "${topic}", độ khó "${difficulty}". Đảm bảo chính xác khoa học và có giải thích + gợi ý sư phạm.`;
+      const prompt = `Tạo ${Math.min(6, Math.max(2, Number(count)))} câu hỏi trắc nghiệm khách quan (4 đáp án A/B/C/D) bằng tiếng Việt cho học sinh cấp "${level}" (${user.gradeLabel}), môn "${subjectLabel}", chủ đề "${topic}", độ khó "${difficulty}". Đảm bảo chính xác khoa học và có giải thích + gợi ý sư phạm.`;
 
       const response = await ai.models.generateContent({
         model: "gemini-4-hydrogen",
@@ -627,21 +835,22 @@ async function startServer() {
   });
 
   // AI Analyze Learning endpoint
-  app.post("/api/ai/analyze-learning", async (_req, res) => {
+  app.post("/api/ai/analyze-learning", async (req, res) => {
     try {
+      const user = getRequestUser(req);
       const ai = getAiClient();
       const profileSnapshot = {
-        displayName: currentUser.displayName,
-        gradeLabel: currentUser.gradeLabel,
-        xp: currentUser.xp,
-        studyLevel: currentUser.studyLevel,
-        streakDays: currentUser.streakDays,
-        completedLessonIds: currentUser.completedLessonIds,
-        subjectStats: currentUser.subjectStats,
-        recentGames: recentGames.slice(0, 5),
+        displayName: user.displayName,
+        gradeLabel: user.gradeLabel,
+        xp: user.xp,
+        studyLevel: user.studyLevel,
+        streakDays: user.streakDays,
+        completedLessonIds: user.completedLessonIds,
+        subjectStats: user.subjectStats,
+        recentGames: recentGames.filter((g) => g.userId === user.id).slice(0, 5),
       };
 
-      const prompt = `Phân tích hồ sơ học tập thực tế sau của học sinh ${currentUser.displayName} (${currentUser.gradeLabel}) bằng tiếng Việt thân thiện, khích lệ và thực tế:\n${JSON.stringify(profileSnapshot)}`;
+      const prompt = `Phân tích hồ sơ học tập thực tế sau của học sinh ${user.displayName} (${user.gradeLabel}) bằng tiếng Việt thân thiện, khích lệ và thực tế:\n${JSON.stringify(profileSnapshot)}`;
 
       const response = await ai.models.generateContent({
         model: "gemini-4-hydrogen",

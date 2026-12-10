@@ -1,20 +1,51 @@
 import { handleLocalApiRequest, syncAiLessonLocally } from './localBackend.ts';
 import type { Lesson, Question } from '../types.ts';
 
+const SESSION_TOKEN_KEY = 'eduverse_session_token';
 let forceLocalMode = false;
 
+export function getSessionToken(): string | null {
+  try {
+    if (typeof window === 'undefined' || !window.localStorage) return null;
+    return window.localStorage.getItem(SESSION_TOKEN_KEY);
+  } catch {
+    return null;
+  }
+}
+
+export function setSessionToken(token: string | null): void {
+  try {
+    if (typeof window === 'undefined' || !window.localStorage) return;
+    if (token) {
+      window.localStorage.setItem(SESSION_TOKEN_KEY, token);
+    } else {
+      window.localStorage.removeItem(SESSION_TOKEN_KEY);
+    }
+  } catch {
+    // ignore storage errors
+  }
+}
+
 export async function apiFetch<T>(url: string, options?: RequestInit): Promise<T> {
-  if (forceLocalMode && url.startsWith('/api/') && !url.startsWith('/api/ai/')) {
-    return handleLocalApiRequest<T>(url, options);
+  const token = getSessionToken();
+  const baseHeaders: Record<string, string> = {
+    'Content-Type': 'application/json',
+  };
+  if (token) {
+    baseHeaders['x-session-token'] = token;
   }
 
-  const headers: HeadersInit = {
-    'Content-Type': 'application/json',
-    ...options?.headers,
+  const mergedHeaders = {
+    ...baseHeaders,
+    ...(options?.headers as Record<string, string> | undefined),
   };
 
+  if (forceLocalMode && url.startsWith('/api/') && !url.startsWith('/api/ai/')) {
+    return handleLocalApiRequest<T>(url, { ...options, headers: mergedHeaders });
+  }
+
   try {
-    const response = await fetch(url, { ...options, headers });
+    const response = await fetch(url, { ...options, headers: mergedHeaders });
     const contentType = response.headers.get('content-type') || '';
     const text = await response.text();
 
@@ -28,7 +59,7 @@ export async function apiFetch<T>(url: string, options?: RequestInit): Promise<T
       if (!url.startsWith('/api/ai/')) {
         forceLocalMode = true;
       }
-      return handleLocalApiRequest<T>(url, options);
+      return handleLocalApiRequest<T>(url, { ...options, headers: mergedHeaders });
     }
 
     let data: unknown = {};
@@ -37,7 +68,7 @@ export async function apiFetch<T>(url: string, options?: RequestInit): Promise<T
         data = JSON.parse(text);
       } catch {
         if (url.startsWith('/api/')) {
-          return handleLocalApiRequest<T>(url, options);
+          return handleLocalApiRequest<T>(url, { ...options, headers: mergedHeaders });
         }
         if (response.ok) {
           throw new Error(`Phản hồi không hợp lệ từ máy chủ (${url})`);
@@ -66,11 +97,14 @@ export async function apiFetch<T>(url: string, options?: RequestInit): Promise<T
 
     return data as T;
   } catch (err) {
-    if (url.startsWith('/api/') && (err instanceof TypeError || (err instanceof Error && err.message.includes('Failed to fetch')))) {
+    if (
+      url.startsWith('/api/') &&
+      (err instanceof TypeError || (err instanceof Error && err.message.includes('Failed to fetch')))
+    ) {
       if (!url.startsWith('/api/ai/')) {
         forceLocalMode = true;
       }
-      return handleLocalApiRequest<T>(url, options);
+      return handleLocalApiRequest<T>(url, { ...options, headers: mergedHeaders });
     }
     throw err;
   }

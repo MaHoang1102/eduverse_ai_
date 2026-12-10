@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
+import { motion } from 'motion/react';
 import { ArrowLeft, Gamepad2, RotateCcw, Sparkles, Trophy, Volume2, VolumeX } from 'lucide-react';
 import { GAME_IMAGES, GAMES, SCENE_IMAGES, SUBJECTS, getSubjectLabel } from '../constants/catalog.ts';
 import type { EducationLevel, GameDefinition, GameRecord, GradeChoice, Lesson, Question, UserProfile } from '../types.ts';
@@ -398,7 +399,12 @@ export function GamesView({
         )}
 
         {gameState === 'RESULT' && resultData && (
-          <div className="bg-white border border-slate-200 rounded-2xl overflow-hidden text-center">
+          <motion.div
+            initial={{ opacity: 0, scale: 0.96, y: 12 }}
+            animate={{ opacity: 1, scale: 1, y: 0 }}
+            transition={{ duration: 0.3 }}
+            className="bg-white border border-slate-200 rounded-2xl overflow-hidden text-center shadow-sm"
+          >
             <div className="relative h-40 sm:h-48 bg-slate-900">
               <img
                 src={GAME_IMAGES[selectedGame.id] || SCENE_IMAGES.gameArena}
@@ -407,13 +413,22 @@ export function GamesView({
                 className="w-full h-full object-cover opacity-75"
               />
               <div className="absolute inset-0 bg-gradient-to-t from-slate-950/90 via-slate-950/45 to-transparent flex items-end justify-center p-5 gap-4">
-                <img
+                <motion.img
+                  initial={{ scale: 0.7 }}
+                  animate={{ scale: 1, y: [0, -6, 0] }}
+                  transition={{ duration: 1.5, repeat: Infinity }}
                   src={SCENE_IMAGES.owlMascot}
                   alt="Cú Trí Tuệ chúc mừng"
                   referrerPolicy="no-referrer"
                   className="w-16 h-16 rounded-full object-cover border-2 border-amber-400 shadow-md"
                 />
-                <Trophy className="w-14 h-14 text-amber-400" />
+                <motion.div
+                  initial={{ rotate: -15, scale: 0.7 }}
+                  animate={{ rotate: [0, -6, 6, 0], scale: 1 }}
+                  transition={{ duration: 0.6 }}
+                >
+                  <Trophy className="w-14 h-14 text-amber-400 drop-shadow" />
+                </motion.div>
               </div>
             </div>
             <div className="p-6 sm:p-8 space-y-5">
@@ -468,7 +483,7 @@ export function GamesView({
               </button>
             </div>
             </div>
-          </div>
+          </motion.div>
         )}
       </div>
     );
@@ -590,17 +605,21 @@ export function GamesView({
         {filteredGames.map((game, idx) => {
           const cardImg = GAME_IMAGES[game.id] || SCENE_IMAGES.gameArena;
           return (
-            <article
+            <motion.article
               key={game.id}
-              className="bg-white border border-slate-200 rounded-2xl overflow-hidden flex flex-col justify-between hover:border-teal-500 transition-colors"
+              whileHover={{ y: -3 }}
+              transition={{ duration: 0.18 }}
+              className="bg-white border border-slate-200 rounded-2xl overflow-hidden flex flex-col justify-between hover:border-teal-500 hover:shadow-md transition-all"
             >
               <div>
-                <img
-                  src={cardImg}
-                  alt={game.title}
-                  referrerPolicy="no-referrer"
-                  className="w-full h-40 object-cover border-b border-slate-100"
-                />
+                <div className="relative overflow-hidden">
+                  <img
+                    src={cardImg}
+                    alt={game.title}
+                    referrerPolicy="no-referrer"
+                    className="w-full h-40 object-cover border-b border-slate-100"
+                  />
+                </div>
                 <div className="p-5 space-y-2">
                   <div className="text-xs text-slate-500 font-mono">
                     {String(idx + 1).padStart(2, '0')} · {game.category}
@@ -619,7 +638,7 @@ export function GamesView({
                   Chơi ngay
                 </button>
               </div>
-            </article>
+            </motion.article>
           );
         })}
       </div>

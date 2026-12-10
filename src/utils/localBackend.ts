@@ -18,11 +18,35 @@ import type {
 
 const STORAGE_KEYS = {
   user: 'eduverse_local_user_v1',
+  accounts: 'eduverse_local_accounts_v1',
+  sessions: 'eduverse_local_sessions_v1',
   assignments: 'eduverse_local_assignments_v1',
   recentGames: 'eduverse_local_games_v1',
   dynamicLessons: 'eduverse_local_dyn_lessons_v1',
   dynamicQuestions: 'eduverse_local_dyn_questions_v1',
 };
+
+interface LocalStoredAccount {
+  id: string;
+  username: string;
+  passwordHash: string;
+  profile: UserProfile;
+}
+
+function simpleHash(password: string, salt: string): string {
+  // Deterministic salted FNV-1a mix for client-local storage fallback
+  const input = `${salt}:${password}`;
+  let h1 = 0x811c9dc5;
+  let h2 = 0x9e3779b9;
+  for (let i = 0; i < input.length; i += 1) {
+    const code = input.charCodeAt(i);
+    h1 ^= code;
+    h1 = Math.imul(h1, 0x01000193);
+    h2 ^= code + i;
+    h2 = Math.imul(h2, 0x85ebca6b);
+  }
+  return `${(h1 >>> 0).toString(16)}_${(h2 >>> 0).toString(16)}`;
+}
 
 function readStorage<T>(key: string, fallback: T): T {
   try {
@@ -47,11 +71,65 @@ function writeStorage<T>(key: string, value: T): void {
   }
 }
 
-function getUser(): UserProfile {
+function getAccounts(): Record<string, LocalStoredAccount> {
+  const existing = readStorage<Record<string, LocalStoredAccount>>(STORAGE_KEYS.accounts, {});
+  if (!existing.minhanh) {
+    existing.minhanh = {
+      id: INITIAL_USER.id,
+      username: 'minhanh',
+      passwordHash: simpleHash('123456', 'minhanh'),
+      profile: structuredClone(INITIAL_USER),
+    };
+    writeStorage(STORAGE_KEYS.accounts, existing);
+  }
+  return existing;
+}
+
+function saveAccounts(accounts: Record<string, LocalStoredAccount>): void {
+  writeStorage(STORAGE_KEYS.accounts, accounts);
+}
+
+function getSessions(): Record<string, string> {
+  return readStorage<Record<string, string>>(STORAGE_KEYS.sessions, {});
+}
+
+function saveSessions(sessions: Record<string, string>): void {
+  writeStorage(STORAGE_KEYS.sessions, sessions);
+}
+
+function getTokenFromOptions(options?: RequestInit): string | null {
+  const headers = options?.headers as Record<string, string> | undefined;
+  return headers?.['x-session-token'] || headers?.['X-Session-Token'] || null;
+}
+
+function getActiveUsername(options?: RequestInit): string | null {
+  const token = getTokenFromOptions(options);
+  if (!token) return null;
+  const sessions = getSessions();
+  return sessions[token] || null;
+}
+
+function getUser(options?: RequestInit): UserProfile {
+  const uname = getActiveUsername(options);
+  if (uname) {
+    const accounts = getAccounts();
+    if (accounts[uname]) {
+      return accounts[uname].profile;
+    }
+  }
   return readStorage<UserProfile>(STORAGE_KEYS.user, INITIAL_USER);
 }
 
-function saveUser(user: UserProfile): void {
+function saveUser(user: UserProfile, options?: RequestInit): void {
+  const uname = getActiveUsername(options);
+  if (uname) {
+    const accounts = getAccounts();
+    if (accounts[uname]) {
+      accounts[uname].profile = user;
+      saveAccounts(accounts);
+      return;
+    }
+  }
   writeStorage(STORAGE_KEYS.user, user);
 }
 
@@ -149,12 +227,134 @@ export function handleLocalApiRequest<T>(url: string, options?: RequestInit): T 
   const cleanUrl = url.split('?')[0];
   const body = parseBody(options);
 
+  if (cleanUrl === '/api/auth/me' && method === 'GET') {
+    const uname = getActiveUsername(options);
+    return {
+      authenticated: Boolean(uname),
+      user: getUser(options),
+    } as T;
+  }
+
+  if (cleanUrl === '/api/auth/register' && method === 'POST') {
+    const cleanUsername = String(body.username || '').trim().toLowerCase();
+    const cleanName = String(body.displayName || '').trim();
+    const password = String(body.password || '');
+    const gradeChoice = body.gradeChoice as number | 'mam_non' | 'gdtx' | undefined;
+    const avatarId = String(body.avatarId || 'owl');
+
+    if (!/^[a-z0-9_.-]{3,24}$/.test(cleanUsername)) {
+      throw new Error('Tên đăng nhập cần từ 3–24 ký tự (chữ không dấu, số, dấu gạch dưới hoặc dấu chấm).');
+    }
+    if (!cleanName || cleanName.length > 40) {
+      throw new Error('Vui lòng nhập họ tên hiển thị (tối đa 40 ký tự).');
+    }
+    if (password.length < 4) {
+      throw new Error('Mật khẩu cần có ít nhất 4 ký tự.');
+    }
+
+    const accounts = getAccounts();
+    if (accounts[cleanUsername]) {
+      throw new Error('Tên đăng nhập này đã có người sử dụng. Hãy chọn tên khác nhé!');
+    }
+
+    let level: EducationLevel = 'thcs';
+    let gradeNumber = 6;
+    let gradeLabel = 'Lớp 6';
+    if (gradeChoice === 'mam_non') {
+      level = 'mam_non';
+      gradeNumber = 0;
+      gradeLabel = 'Mầm non';
+    } else if (gradeChoice === 'gdtx') {
+      level = 'gdtx';
+      gradeNumber = 0;
+      gradeLabel = 'Giáo dục thường xuyên';
+    } else if (typeof gradeChoice === 'number' && gradeChoice >= 1 && gradeChoice <= 12) {
+      gradeNumber = gradeChoice;
+      gradeLabel = `Lớp ${gradeChoice}`;
+      level = gradeChoice <= 5 ? 'tieu_hoc' : gradeChoice <= 9 ? 'thcs' : 'thpt';
+    }
+
+    const safeAvatar = ['owl', 'fox', 'cat', 'panda'].includes(avatarId) ? avatarId : 'owl';
+    const userId = `u_${Date.now()}_${Math.floor(Math.random() * 9999)}`;
+    const newProfile: UserProfile = {
+      ...structuredClone(INITIAL_USER),
+      id: userId,
+      username: cleanUsername,
+      displayName: cleanName,
+      avatarId: safeAvatar,
+      classId: gradeLabel,
+      level,
+      gradeNumber,
+      gradeLabel,
+      preferredSubjectId: 'toan',
+      xp: 0,
+      studyLevel: 1,
+      streakDays: 1,
+      bricks: 4,
+      badges: [],
+      completedLessonIds: [],
+      studyMinutesToday: 0,
+      weeklyMinutes: [0, 0, 0, 0, 0, 0, 0],
+      subjectStats: {},
+      cityBuildings: INITIAL_USER.cityBuildings.map((b) => ({ ...b, unlocked: false })),
+    };
+
+    accounts[cleanUsername] = {
+      id: userId,
+      username: cleanUsername,
+      passwordHash: simpleHash(password, cleanUsername),
+      profile: newProfile,
+    };
+    saveAccounts(accounts);
+
+    const token = `loc_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
+    const sessions = getSessions();
+    sessions[token] = cleanUsername;
+    saveSessions(sessions);
+
+    return { token, authenticated: true, user: newProfile } as T;
+  }
+
+  if (cleanUrl === '/api/auth/login' && method === 'POST') {
+    const cleanUsername = String(body.username || '').trim().toLowerCase();
+    const password = String(body.password || '');
+    const accounts = getAccounts();
+    const acc = accounts[cleanUsername];
+    if (!acc || acc.passwordHash !== simpleHash(password, cleanUsername)) {
+      throw new Error('Sai tên đăng nhập hoặc mật khẩu.');
+    }
+
+    const token = `loc_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
+    const sessions = getSessions();
+    sessions[token] = cleanUsername;
+    saveSessions(sessions);
+
+    return { token, authenticated: true, user: acc.profile } as T;
+  }
+
+  if (cleanUrl === '/api/auth/logout' && method === 'POST') {
+    const token = getTokenFromOptions(options);
+    if (token) {
+      const sessions = getSessions();
+      delete sessions[token];
+      saveSessions(sessions);
+    }
+    return {
+      ok: true,
+      authenticated: false,
+      user: readStorage<UserProfile>(STORAGE_KEYS.user, INITIAL_USER),
+    } as T;
+  }
+
   if (cleanUrl === '/api/profile' && method === 'GET') {
-    return { user: getUser() } as T;
+    return {
+      user: getUser(options),
+      authenticated: Boolean(getActiveUsername(options)),
+    } as T;
   }
 
   if (cleanUrl === '/api/profile' && method === 'PATCH') {
-    const user = getUser();
+    const user = getUser(options);
     const avatarId = body.avatarId as string | undefined;
     const level = body.level as EducationLevel | undefined;
     const gradeNumber = body.gradeNumber as number | undefined;
@@ -176,7 +376,7 @@ export function handleLocalApiRequest<T>(url: string, options?: RequestInit): T 
     if (preferredSubjectId) {
       user.preferredSubjectId = preferredSubjectId;
     }
-    saveUser(user);
+    saveUser(user, options);
     return { user } as T;
   }
 
@@ -191,7 +391,7 @@ export function handleLocalApiRequest<T>(url: string, options?: RequestInit): T 
   const assignSubmitMatch = cleanUrl.match(/^\/api\/student\/assignments\/([^/]+)\/submit$/);
   if (assignSubmitMatch && method === 'POST') {
     const id = decodeURIComponent(assignSubmitMatch[1]);
-    const user = getUser();
+    const user = getUser(options);
     const assignments = getAssignments();
     const assignment = assignments.find((a) => a.id === id);
     if (!assignment) {
@@ -220,7 +420,7 @@ export function handleLocalApiRequest<T>(url: string, options?: RequestInit): T 
     user.bricks += 1;
     user.studyLevel = recalculateLevel(user.xp);
     updateSubjectStat(user, assignment.subjectId, correctCount, totalCount, xpEarned);
-    saveUser(user);
+    saveUser(user, options);
 
     return { user, xpEarned } as T;
   }
@@ -232,7 +432,7 @@ export function handleLocalApiRequest<T>(url: string, options?: RequestInit): T 
     if (!lesson) {
       throw new Error('Không tìm thấy bài học.');
     }
-    const user = getUser();
+    const user = getUser(options);
     const correctCount = Number(body.correctCount || 0);
     const totalCount = Number(body.totalCount || 1);
 
@@ -262,12 +462,12 @@ export function handleLocalApiRequest<T>(url: string, options?: RequestInit): T 
       );
     }
 
-    saveUser(user);
+    saveUser(user, options);
     return { user, xpEarned, bricksEarned } as T;
   }
 
   if (cleanUrl === '/api/learning-summary' && method === 'GET') {
-    const user = getUser();
+    const user = getUser(options);
     const completedLessons = getAllLessons().filter((l) => user.completedLessonIds.includes(l.id));
     const userGames = getRecentGames().filter((g) => g.userId === user.id);
     const submittedAssignments: SubmittedAssignmentSummary[] = [];
@@ -293,7 +493,7 @@ export function handleLocalApiRequest<T>(url: string, options?: RequestInit): T 
   }
 
   if (cleanUrl === '/api/games/complete' && method === 'POST') {
-    const user = getUser();
+    const user = getUser(options);
     const safeTotal = Math.max(1, Number(body.totalCount || 1));
     const safeCorrect = Math.max(0, Number(body.correctCount || 0));
     const won = safeCorrect >= Math.ceil(safeTotal / 2);
@@ -324,7 +524,7 @@ export function handleLocalApiRequest<T>(url: string, options?: RequestInit): T 
     if (user.weeklyMinutes.length > 0) {
       user.weeklyMinutes[user.weeklyMinutes.length - 1] += 5;
     }
-    if (nextGames.length >= 3) {
+    if (nextGames.filter((g) => g.userId === user.id).length >= 3) {
       ensureBadge(
         user,
         'badge_gamer',
@@ -332,13 +532,13 @@ export function handleLocalApiRequest<T>(url: string, options?: RequestInit): T 
         'Hoàn thành nhiều thử thách trò chơi giáo dục trên EDUVERSE AI'
       );
     }
-    saveUser(user);
+    saveUser(user, options);
 
     return { user, xpEarned, bricksEarned, game: record } as T;
   }
 
   if (cleanUrl === '/api/city/unlock' && method === 'POST') {
-    const user = getUser();
+    const user = getUser(options);
     const buildingId = body.buildingId as string | undefined;
     const building = user.cityBuildings.find((b) => b.id === buildingId);
     if (!building) {
@@ -356,7 +556,7 @@ export function handleLocalApiRequest<T>(url: string, options?: RequestInit): T 
     building.unlocked = true;
     user.xp += 50;
     user.studyLevel = recalculateLevel(user.xp);
-    saveUser(user);
+    saveUser(user, options);
 
     return {
       user,
@@ -373,7 +573,7 @@ export function handleLocalApiRequest<T>(url: string, options?: RequestInit): T 
   }
 
   if (cleanUrl === '/api/ai/analyze-learning' && method === 'POST') {
-    const user = getUser();
+    const user = getUser(options);
     const stats = Object.values(user.subjectStats);
     const strong = stats
       .filter((s) => s.total > 0 && s.correct / s.total >= 0.75)
@@ -384,9 +584,7 @@ export function handleLocalApiRequest<T>(url: string, options?: RequestInit): T 
           strong.length > 0
             ? strong
             : [`Đã tích lũy ${user.xp} XP và duy trì chuỗi học ${user.streakDays} ngày.`],
-        focusAreas: [
-          `Tiếp tục luyện đều cả 13 môn học ở ${user.gradeLabel} để nâng cao độ chính xác.`,
-        ],
+        focusAreas: [`Tiếp tục luyện đều cả 13 môn học ở ${user.gradeLabel} để nâng cao độ chính xác.`],
         nextSteps: [
           `Hoàn thành thêm 1–2 bài học trong Kho bài học ${user.gradeLabel} và thử thách Đấu trường tri thức.`,
         ],

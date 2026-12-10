@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { ShieldCheck } from 'lucide-react';
 import { AiTutorView } from './components/AiTutorView.tsx';
+import { AuthModal } from './components/AuthModal.tsx';
 import { GamesView } from './components/GamesView.tsx';
 import { HomeDashboard } from './components/HomeDashboard.tsx';
 import { LearnedLogView } from './components/LearnedLogView.tsx';
@@ -16,10 +17,11 @@ import type {
   Question,
   UserProfile,
 } from './types.ts';
-import { apiFetch } from './utils/api.ts';
+import { apiFetch, setSessionToken } from './utils/api.ts';
 
 export default function App() {
   const [user, setUser] = useState<UserProfile | null>(null);
+  const [authenticated, setAuthenticated] = useState(false);
   const [loading, setLoading] = useState(true);
   const [activeSection, setActiveSection] = useState<AppSection>('home');
   const [initialLessonId, setInitialLessonId] = useState<string | null>(null);
@@ -30,17 +32,20 @@ export default function App() {
   const [assignments, setAssignments] = useState<Assignment[]>([]);
   const [recentGames, setRecentGames] = useState<GameRecord[]>([]);
   const [safetyOpen, setSafetyOpen] = useState(false);
+  const [authModalOpen, setAuthModalOpen] = useState(false);
+  const [authModalTab, setAuthModalTab] = useState<'login' | 'register'>('login');
 
   const loadData = useCallback(async () => {
     try {
       const [profileRes, curriculumRes, recentRes, assignRes] = await Promise.all([
-        apiFetch<{ user: UserProfile }>('/api/profile'),
+        apiFetch<{ user: UserProfile; authenticated?: boolean }>('/api/profile'),
         apiFetch<{ lessons: Lesson[]; questions: Question[] }>('/api/curriculum'),
         apiFetch<{ recentGames: GameRecord[] }>('/api/games/recent'),
         apiFetch<{ assignments: Assignment[] }>('/api/student/assignments'),
       ]);
       if (profileRes?.user) {
         setUser(profileRes.user);
+        setAuthenticated(Boolean(profileRes.authenticated));
       }
       setLessons(Array.isArray(curriculumRes?.lessons) ? curriculumRes.lessons : []);
       setQuestions(Array.isArray(curriculumRes?.questions) ? curriculumRes.questions : []);
@@ -88,6 +93,31 @@ export default function App() {
     setActiveSection('games');
   }
 
+  function handleOpenAuth(tab: 'login' | 'register') {
+    setAuthModalTab(tab);
+    setAuthModalOpen(true);
+  }
+
+  function handleAuthenticated(nextUser: UserProfile) {
+    setUser(nextUser);
+    setAuthenticated(true);
+    refreshRecentGames();
+  }
+
+  async function handleLogout() {
+    try {
+      const res = await apiFetch<{ user: UserProfile }>('/api/auth/logout', { method: 'POST' });
+      setSessionToken(null);
+      setAuthenticated(false);
+      if (res?.user) setUser(res.user);
+      refreshRecentGames();
+    } catch {
+      setSessionToken(null);
+      setAuthenticated(false);
+      void loadData();
+    }
+  }
+
   if (loading || !user) {
     return (
       <div className="min-h-screen bg-slate-50 flex items-center justify-center p-6">
@@ -117,10 +147,14 @@ export default function App() {
     <div className="min-h-screen bg-slate-50 flex flex-col">
       <Navbar
         activeSection={activeSection}
+        user={user}
+        authenticated={authenticated}
         onNavigate={(section) => {
           setInitialLessonId(null);
           setActiveSection(section);
         }}
+        onOpenAuth={handleOpenAuth}
+        onLogout={handleLogout}
       />
 
       <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 py-8">
@@ -205,6 +239,13 @@ export default function App() {
       </footer>
 
       <SafetyReportModal open={safetyOpen} onClose={() => setSafetyOpen(false)} />
+      <AuthModal
+        key={authModalTab}
+        open={authModalOpen}
+        initialTab={authModalTab}
+        onClose={() => setAuthModalOpen(false)}
+        onAuthenticated={handleAuthenticated}
+      />
     </div>
   );
 }
